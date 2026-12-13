@@ -205,6 +205,44 @@ select.place { font: inherit; min-height: 38px; border: 1px solid var(--line); b
 #logList li.sound span::before { content: "♪ "; color: var(--grease); }
 #zoom button svg { display: block; margin: auto; }
 #zoom button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+#zoom button[hidden] { display: none; }
+
+/* 遊び方を選ぶ */
+#modeDlg .card { width: min(520px, 100%); padding: 22px 20px 20px; border-top: 6px solid var(--grease); }
+#modeDlg h2 { font-size: 22px; }
+.modes { display: grid; gap: 10px; margin-top: 14px; }
+.mode {
+  display: grid; grid-template-columns: 60px 1fr; align-items: center; gap: 14px; text-align: left;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--paper-2); color: var(--ink);
+  padding: 12px 14px; min-height: 84px; font: inherit; cursor: pointer; transition: transform .12s, border-color .12s, box-shadow .12s;
+}
+.mode:hover, .mode:focus-visible { border-color: var(--grease); transform: translateY(-2px); box-shadow: 0 3px 0 var(--grease); outline: none; }
+.mode b { display: block; font-size: 18px; margin-bottom: 2px; }
+.mode small { color: var(--pencil); font-size: 13px; }
+.mode svg { width: 60px; height: 60px; display: block; }
+.pane[hidden] { display: none; }
+.room { text-align: center; }
+.room .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0 4px; }
+.room .two .btn { min-height: 64px; font-size: 16px; }
+.code { font: 700 48px/1.1 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .22em; margin: 6px 0 2px; padding-left: .22em; }
+.codeIn {
+  font: 700 34px ui-monospace, Menlo, Consolas, monospace; letter-spacing: .25em; text-align: center; text-transform: uppercase;
+  width: 100%; border: 2px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); padding: 8px; margin: 10px 0;
+}
+.codeIn:focus { border-color: var(--grease); outline: none; }
+.netState { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--pencil); font-size: 14px; min-height: 28px; margin: 8px 0; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--pencil); flex: none; }
+.dot.wait { background: var(--grease); animation: blink 1s ease-in-out infinite; }
+.dot.ok { background: #3c9a5f; }
+.dot.ng { background: var(--red); }
+@keyframes blink { 50% { opacity: .2; } }
+.room .acts { justify-content: center; }
+.back { background: none; border: 0; color: var(--pencil); font: inherit; font-size: 13px; padding: 4px 0; cursor: pointer; }
+#netBadge { display: flex; align-items: center; gap: 6px; border: 1px solid rgba(230,233,223,.3); border-radius: 20px; padding: 0 10px; min-height: 32px; font-size: 13px; background: none; color: inherit; }
+#netBadge[hidden] { display: none; }
+.seatList li button.taken { text-decoration: none; }
+#lostDlg .card { text-align: center; }
+@media (prefers-reduced-motion: reduce) { .dot.wait { animation: none; } .mode { transition: none; } }
 </style>
 </head>
 <body>
@@ -219,6 +257,7 @@ select.place { font: inherit; min-height: 38px; border: 1px solid var(--line); b
     <button data-speed="3600" aria-pressed="false">×3600</button>
   </div>
   <div class="spacer"></div>
+  <button id="netBadge" hidden aria-label="通信のようす"><span class="dot" id="netDot"></span><span id="netText"></span></button>
   <button id="seatBtn">席:-</button>
   <button id="logBtn" class="barBtn">記録</button>
   <button id="setBtn" class="barBtn" aria-label="設定">設定</button>
@@ -232,6 +271,7 @@ select.place { font: inherit; min-height: 38px; border: 1px solid var(--line); b
   <button id="zout" aria-label="遠ざける">−</button>
   <button id="zfit" aria-label="全体を見る">□</button>
   <button id="viewBtn" aria-label="司令部から見える範囲" aria-pressed="true" title="司令部から見える範囲"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3.2" fill="currentColor"/></svg></button>
+  <button id="godBtn" hidden aria-label="両軍を全部見る" aria-pressed="true" title="両軍を全部見る"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3.5 12h17M12 3.5c-3 3-3 14 0 17M12 3.5c3 3 3 14 0 17" fill="none" stroke="currentColor" stroke-width="1.4"/></svg></button>
 </div>
 
 <section id="sheet" aria-live="polite"></section>
@@ -260,12 +300,54 @@ select.place { font: inherit; min-height: 38px; border: 1px solid var(--line); b
     <div class="setRow"><label for="autoPause">大事な知らせで自動で止める<br><small class="note">命令・意見具申・成功や失敗・部隊の壊滅</small></label><input type="checkbox" id="autoPause"></div>
     <div class="setRow"><label>新しい戦場(地形が変わります)</label><button class="btn" id="newMap">新しく始める</button></div>
     <div class="setRow"><label>同じ戦場で最初から</label><button class="btn" id="restart">やり直す</button></div>
+    <p class="note" id="hostOnly" hidden>戦場を変えられるのは、部屋を作った人だけです。</p>
+    <div class="setRow"><label>遊び方を選び直す<br><small class="note">対戦中なら部屋から抜けます</small></label><button class="btn" id="reMode">選び直す</button></div>
     <p class="note" id="verNote"></p>
     <div class="acts"><button class="btn main" id="setClose">閉じる</button></div>
   </div>
 </div>
 
-<div class="dlg open" id="intro" role="dialog" aria-modal="true" aria-labelledby="introTtl">
+<div class="dlg open" id="modeDlg" role="dialog" aria-modal="true" aria-labelledby="modeTtl">
+  <div class="card">
+    <div class="pane" id="paneMode">
+      <h2 id="modeTtl">どう遊びますか</h2>
+      <div class="modes">
+        <button class="mode" data-mode="cpu"><svg viewBox="0 0 60 60" aria-hidden="true"><rect x="12" y="16" width="36" height="30" rx="5" fill="var(--paper)" stroke="var(--ink)" stroke-width="2.5"/><circle cx="23" cy="30" r="4" fill="var(--red)"/><circle cx="37" cy="30" r="4" fill="var(--red)"/><path d="M23 39h14M30 16V9" stroke="var(--ink)" stroke-width="2.5" stroke-linecap="round"/><circle cx="30" cy="8" r="3" fill="var(--grease)"/></svg><span><b>CPUと戦う</b><small>ひとりで。相手の将軍はAI</small></span></button>
+        <button class="mode" data-mode="net"><svg viewBox="0 0 60 60" aria-hidden="true"><path d="M14 50V12" stroke="var(--ink)" stroke-width="2.5" stroke-linecap="round"/><path d="M14 13h18l-4 7 4 7H14z" fill="var(--blue)"/><path d="M46 50V12" stroke="var(--ink)" stroke-width="2.5" stroke-linecap="round"/><path d="M46 13H28l4 7-4 7h14z" fill="var(--red)"/><path d="M24 42h12" stroke="var(--grease)" stroke-width="3" stroke-linecap="round" stroke-dasharray="3 4"/></svg><span><b>友達と対戦</b><small>部屋のコードを送って、ブラウザどうしでつなぐ</small></span></button>
+        <button class="mode" data-mode="lab"><svg viewBox="0 0 60 60" aria-hidden="true"><path d="M24 10h12M26 10v14L13 46a4 4 0 0 0 3.5 6h27a4 4 0 0 0 3.5-6L34 24V10" fill="var(--paper)" stroke="var(--ink)" stroke-width="2.5" stroke-linejoin="round"/><path d="M18 40h24l4 7a2 2 0 0 1-1.7 3H15.7A2 2 0 0 1 14 47z" fill="var(--grease)"/><circle cx="27" cy="44" r="2" fill="var(--paper)"/><circle cx="34" cy="46" r="1.5" fill="var(--paper)"/></svg><span><b>実験室</b><small>両軍を全部見て、AIどうしの戦いを観察</small></span></button>
+      </div>
+    </div>
+    <div class="pane room" id="paneRoom" hidden>
+      <h2>友達と対戦</h2>
+      <div class="two"><button class="btn main" id="mkRoom">部屋を作る</button><button class="btn" id="goJoin">部屋に入る</button></div>
+      <button class="back" data-back="paneMode">← 戻る</button>
+    </div>
+    <div class="pane room" id="paneHost" hidden>
+      <h2>部屋のコード</h2>
+      <div class="code" id="roomCode">----</div>
+      <button class="btn" id="shareBtn">招待リンクを送る</button>
+      <div class="netState"><span class="dot wait" id="hostDot"></span><span id="hostState">準備しています…</span></div>
+      <div class="acts"><button class="btn main" id="hostGo">席を選んで始める</button></div>
+    </div>
+    <div class="pane room" id="paneJoin" hidden>
+      <h2>部屋に入る</h2>
+      <input class="codeIn" id="codeIn" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD" aria-label="部屋のコード">
+      <div class="acts"><button class="btn main" id="joinBtn">入る</button></div>
+      <div class="netState"><span class="dot" id="joinDot"></span><span id="joinState">友達から届いたコードを入れてください</span></div>
+      <button class="back" data-back="paneRoom">← 戻る</button>
+    </div>
+  </div>
+</div>
+
+<div class="dlg" id="lostDlg" role="dialog" aria-modal="true" aria-labelledby="lostTtl">
+  <div class="card">
+    <h2 id="lostTtl">版が違います</h2>
+    <p id="lostText">あなたと友達で、開いているゲームの版が違います。両方とも再読み込みしてください。</p>
+    <div class="acts"><button class="btn main" id="reloadBtn">再読み込み</button></div>
+  </div>
+</div>
+
+<div class="dlg" id="intro" role="dialog" aria-modal="true" aria-labelledby="introTtl">
   <div class="card">
     <p class="note" id="introWho">青軍 第1師団長</p>
     <p class="lead" id="introTtl">政府の命令:北原の町を取れ</p>
@@ -283,7 +365,7 @@ select.place { font: inherit; min-height: 38px; border: 1px solid var(--line); b
 (function (root) {
 'use strict';
 
-var VERSION = '2026-10-12 r9';
+var VERSION = '2026-12-13 r10';
 var MAP = 10000;          // 地図の一辺(m)
 var CELL = 100;           // 計算用の見えない升目(m)
 var N = MAP / CELL;       // 一辺の升目の数
@@ -638,7 +720,7 @@ function createWorld(opts) {
   var w = {
     version: VERSION, seed: seed, map: opts.map || genMap(seed), time: 0,
     units: [], cmds: [], msgs: [], log: [], events: [], nextId: 1,
-    vis: { blue: {}, red: {} }, player: null, flags: {}, fires: [], wrecks: []
+    vis: { blue: {}, red: {} }, player: null, humans: {}, logSeq: 0, flags: {}, fires: [], wrecks: []
   };
   if (opts.empty) return w;
   setupScenario(w);
@@ -726,7 +808,7 @@ function setupScenario(w) {
 
 /* --- 記録(誰が知っているか) --- */
 function log(w, to, side, text, kind, imp) {
-  var e = { t: w.time, to: to, side: side, text: text, kind: kind || 'info', imp: !!imp };
+  var e = { t: w.time, to: to, side: side, text: text, kind: kind || 'info', imp: !!imp, seq: (w.logSeq = (w.logSeq || 0) + 1) };
   w.log.push(e); if (w.log.length > 600) w.log.shift();
   w.events.push(e);
 }
@@ -784,8 +866,21 @@ function compass(dx, dy) {
 function setPlayer(w, cmdId) {
   var c = getCmd(w, cmdId);
   if (!c || !c.alive) return false;
-  w.cmds.forEach(function (k) { k.ctrl = 'ai'; });
+  var hu = w.humans || {};
+  w.cmds.forEach(function (k) { k.ctrl = hu[k.id] ? 'player' : 'ai'; }); // 友達が座っている席は人のまま
   c.ctrl = 'player'; w.player = c.id;
+  return true;
+}
+function clearPlayer(w) { // 観戦:この画面の人はどの席にも座らない
+  var hu = w.humans || {};
+  w.cmds.forEach(function (k) { k.ctrl = hu[k.id] ? 'player' : 'ai'; });
+  w.player = null;
+}
+function setHuman(w, cmdId, on) { // ほかの画面の人(友達)が座る席
+  var c = getCmd(w, cmdId); if (!c) return false;
+  w.humans = w.humans || {};
+  if (on) { w.humans[c.id] = true; c.ctrl = 'player'; }
+  else { delete w.humans[c.id]; if (w.player !== c.id) c.ctrl = 'ai'; }
   return true;
 }
 function playerCmd(w) { return w.player ? getCmd(w, w.player) : null; }
@@ -1032,9 +1127,9 @@ function setDest(w, u, x, y, opts) {
   return true;
 }
 function stopUnit(u) { u.dest = null; u.path = null; u.pathI = 0; }
-function orderDirect(w, unitId, x, y, manner) {
-  // 直属の部隊への命令。司令部はすぐ、離れた部隊(偵察隊)には無線で5分
-  var u = getUnit(w, unitId), p = playerCmd(w);
+function orderDirect(w, unitId, x, y, manner, byCmd) {
+  // 直属の部隊への命令。司令部はすぐ、離れた部隊(偵察隊)には無線で5分。byCmd:命令する席(省くとこの画面の人)
+  var u = getUnit(w, unitId), p = byCmd ? getCmd(w, byCmd) : playerCmd(w);
   if (!u || !u.alive || !p || p.units.indexOf(u.id) < 0) return false;
   if (x == null) { stopUnit(u); u.pendingMove = null; return true; }
   manner = manner || 'normal';
@@ -1143,7 +1238,7 @@ function destroyUnit(w, u) {
     c.units.forEach(function (uid) { var o = getUnit(w, uid); if (o && o.alive && parent) { o.cmd = parent.id; parent.units.push(uid); } });
     c.subs = [];
     if (parent) note(w, parent, c.title + 'が倒れた。部下はこちらで引き継ぐ', 'lost', true);
-    if (w.player === c.id) { w.player = null; log(w, 'all', c.side, 'あなたの指揮官が倒れた。別の席を選んでください', 'warn', true); }
+    if (w.player === c.id || (w.humans && w.humans[c.id])) { log(w, c.id, c.side, 'あなたの指揮官が倒れた。別の席を選んでください', 'warn', true); if (w.player === c.id) w.player = null; if (w.humans) delete w.humans[c.id]; }
   });
 }
 
@@ -1866,7 +1961,7 @@ var api = {
   TYPE_TEXT: TYPE_TEXT, EFFORT_TEXT: EFFORT_TEXT,
   rng: rng, genMap: genMap, emptyMap: emptyMap, findPath: findPath, los: los, canSee: canSee,
   createWorld: createWorld, addUnit: addUnit, addCmd: addCmd, getCmd: getCmd, getUnit: getUnit, getPlace: getPlace, placeByName: placeByName,
-  setPlayer: setPlayer, playerCmd: playerCmd, playerSide: playerSide, setDest: setDest, orderDirect: orderDirect,
+  setPlayer: setPlayer, clearPlayer: clearPlayer, setHuman: setHuman, playerCmd: playerCmd, playerSide: playerSide, setDest: setDest, orderDirect: orderDirect,
   sendMission: sendMission, step: step, tick: tick, computeVision: computeVision, computeCombat: computeCombat, updateKnowledge: updateKnowledge,
   think: think, unitBehavior: unitBehavior, moveUnits: moveUnits, destroyUnit: destroyUnit, receiveOrder: receiveOrder, chooseAxis: chooseAxis,
   idxAt: idxAt, terrAt: terrAt, hAt: hAt, cellSpeed: cellSpeed, clockText: clockText, missionText: missionText,
@@ -1946,7 +2041,10 @@ var S = {
   view: { s: 0.08, ox: 0, oy: 0 }, sel: null, // sel: {kind:'unit'|'known', id}
   form: null,  // 任務を書いている途中 {to, type, x, y, r, deadline, priority}
   pick: null,  // 'mission' | 'move' 地図をタップして場所を選ぶ
-  dirty: true, terrain: null, lastSpotSE: -999, sent: {}, evSeen: 0, fx: [], lastGun: 0, lastRumble: 0, vs: null
+  dirty: true, terrain: null, lastSpotSE: -999, sent: {}, evSeen: 0, fx: [], lastGun: 0, lastRumble: 0, vs: null,
+  mode: 'cpu',  // 'cpu' CPUと戦う | 'net' 友達と対戦 | 'lab' 実験室
+  god: false,   // 両軍を全部見る(実験室だけ)
+  lastSeat: null
 };
 var canvas = $('map'), ctx = canvas.getContext ? canvas.getContext('2d') : null;
 
@@ -1962,13 +2060,17 @@ var PAL = dark ? {
 
 /* --- 始める --- */
 function newGame(seed, keepSeat) {
+  if (Net.mode === 'guest') return; // 戦場を変えるのは部屋を作った人だけ
+  var watching = S.w && !R.playerCmd(S.w) && S.mode === 'lab';
   var prevSeat = keepSeat && S.w ? (R.playerCmd(S.w) || {}).title : null;
   S.seed = seed;
   S.w = R.createWorld({ seed: seed });
   if (prevSeat) { var c = S.w.cmds.filter(function (k) { return k.title === prevSeat; })[0]; if (c) R.setPlayer(S.w, c.id); }
+  if (watching || (S.mode === 'lab' && !keepSeat)) R.clearPlayer(S.w);
+  netAfterNewGame();
   S.clock = new R.Clock(S.w);
   S.clock.speed = 0; S.running = false;
-  S.clock.onTick = function () { collectFx(); return autoPauseCheck(); };
+  S.clock.onTick = function () { collectFx(); netTick(); return autoPauseCheck(); };
   S.sel = null; S.form = null; S.pick = null; S.sent = {}; S.evSeen = 0; S.fx = []; S.vs = null;
   S.terrain = null;
   layout(); fitView();
@@ -2182,7 +2284,7 @@ function ownEntries(w, me) {
 }
 function draw() {
   S.dirty = false;
-  var vimg = viewOn() ? viewshedImage() : null;
+  var vimg = viewOn() && !S.god ? viewshedImage() : null;
   if (S.vsStale) S.dirty = true; // 間引いた分は、次の描画で計算し直す
   if (!ctx) return;
   var w = S.w, g = ctx, dpr = S.dpr;
@@ -2203,7 +2305,9 @@ function draw() {
     if (p.kind === 'hill') { g.fillStyle = PAL.ink; g.beginPath(); g.moveTo(q2.x, q2.y - 4); g.lineTo(q2.x + 4, q2.y + 3); g.lineTo(q2.x - 4, q2.y + 3); g.closePath(); g.fill(); }
     label(g, p.name, q2.x + 6, q2.y + (p.kind === 'hill' ? 0 : -12), { size: 10, align: 'left', bg: S.view.s > 0.06 });
   });
-  var me = R.playerCmd(w); if (!me) return;
+  var me = R.playerCmd(w);
+  if (S.god) drawTruth(g, w);
+  if (!me) { if (S.god && drawFx(g)) S.dirty = true; drawScale(g); return; }
   var col = me.side === 'blue' ? PAL.blue : PAL.red, ecol = me.side === 'blue' ? PAL.red : PAL.blue;
   // 自分の任務
   if (me.mission) {
@@ -2224,7 +2328,7 @@ function draw() {
   });
   drawSounds(g, me);
   // 敵(今見えているもの/最後に見た場所)
-  Object.keys(me.pic.enemy).forEach(function (id) {
+  if (!S.god) Object.keys(me.pic.enemy).forEach(function (id) {
     var kk = me.pic.enemy[id]; if (!kk.alive) return;
     var live = kk.t >= w.time && kk.src === 'eye', u = R.getUnit(w, id);
     var p = live && u ? lerpPos(u) : kk, sp = toScreen(p.x, p.y), ago = w.time - kk.t;
@@ -2232,14 +2336,14 @@ function draw() {
     if (!live) label(g, agoText(ago), sp.x, sp.y + 20, { size: 10, color: ecol });
   });
   // 近づいたときは、味方の部隊が占める広さを描く
-  if (S.view.s > 0.1) own.forEach(function (e) {
+  if (S.view.s > 0.1 && !S.god) own.forEach(function (e) {
     if (!e.live) return;
     var sp0 = toScreen(e.x, e.y), rr = R.FOOT[e.k.type] * S.view.s;
     g.save(); g.fillStyle = col; g.globalAlpha = 0.12; g.beginPath(); g.arc(sp0.x, sp0.y, rr, 0, 6.3); g.fill();
     g.globalAlpha = 0.35; g.strokeStyle = col; g.lineWidth = 1; g.stroke(); g.restore();
   });
   // 味方(報告で知っている位置)
-  own.forEach(function (e) {
+  if (!S.god) own.forEach(function (e) {
     var sp = toScreen(e.x, e.y), k2 = e.k, ago = w.time - k2.t;
     var mine = me.units.indexOf(e.id) >= 0;
     var u = R.getUnit(w, e.id);
@@ -2265,9 +2369,23 @@ function draw() {
     var fc = R.getCmd(w, S.form.to), fe = fc ? byId[fc.hq] : null;
     if (fe) arrow(g, toScreen(fe.x, fe.y), fp, PAL.grease, 2.5, null);
   }
+  drawScale(g);
+}
+function drawScale(g) {
   var barM = S.view.s > 0.3 ? 200 : S.view.s > 0.12 ? 500 : 1000, bl = barM * S.view.s;
   g.fillStyle = PAL.ink; g.fillRect(14, S.ch - 22, bl, 3);
   label(g, barM >= 1000 ? barM / 1000 + 'km' : barM + 'm', 14 + bl + 6, S.ch - 21, { align: 'left', size: 11 });
+}
+function drawTruth(g, w) {
+  // 実験室:両軍の本当の位置と行き先(誰も知らないはずのものまで見える)
+  w.units.forEach(function (u) {
+    if (!u.alive) return;
+    var p = lerpPos(u), sp = toScreen(p.x, p.y), col = u.side === 'blue' ? PAL.blue : PAL.red;
+    if (u.dest) arrow(g, sp, toScreen(u.dest.x, u.dest.y), col, 1, [3, 4]);
+    if (S.view.s > 0.1) { var rr = R.FOOT[u.type] * S.view.s; g.save(); g.fillStyle = col; g.globalAlpha = 0.12; g.beginPath(); g.arc(sp.x, sp.y, rr, 0, 6.3); g.fill(); g.restore(); }
+    drawSymbol(g, sp.x, sp.y, u.type, col, { mark: sizeMarkOf(w, u.type, u.cmd), broken: u.broken, bar: u.str / u.max });
+    if (w.time - u.combatAt <= 3 && u.combatAt >= 0) label(g, '交戦中', sp.x, sp.y + 22, { size: 10, weight: 700, color: PAL.red });
+  });
 }
 
 /* --- 上の帯・任務の札 --- */
@@ -2279,11 +2397,14 @@ function renderBar() {
   $('playBtn').setAttribute('aria-label', S.running ? '止める' : '進める');
   Array.prototype.forEach.call(document.querySelectorAll('[data-speed]'), function (b) { b.setAttribute('aria-pressed', String(+b.dataset.speed === S.speed)); });
   var me = R.playerCmd(w);
-  $('seatBtn').textContent = '席:' + (me ? me.title : 'なし');
+  if (me) S.lastSeat = me.id;
+  $('seatBtn').textContent = '席:' + (me ? me.title : S.mode === 'lab' ? '観戦' : 'なし');
+  renderNetBadge();
 }
 function renderOrders() {
   var w = S.w, me = R.playerCmd(w), box = $('orders');
-  if (!me) { box.className = ''; box.innerHTML = '<div class="who">指揮官が倒れました</div><div class="mis">「席」から別の指揮官を選んでください。</div>'; return; }
+  if (!me && S.mode === 'lab') { box.className = ''; box.innerHTML = '<div class="who">実験室:観戦中</div><div class="mis">' + (S.god ? '両軍の本当の位置を出しています。' : '') + '全員AIが動かします。「席」から座ることもできます。</div>'; return; }
+  if (!me) { box.className = ''; box.innerHTML = '<div class="who">' + (S.lastSeat ? '指揮官が倒れました' : '席がありません') + '</div><div class="mis">「席」から別の指揮官を選んでください。</div>'; return; }
   var st = R.objectiveStatus(w, me) || { town: '目標', holder: 'unknown' };
   var holder = { blue: '青軍が押さえている', red: '赤軍が押さえている', contested: '両軍がぶつかっている', unknown: 'ようすが分からない' }[st.holder];
   var from = me.mission && me.mission.from === 'gov' ? '政府' : me.mission && R.getCmd(w, me.mission.from) ? R.getCmd(w, me.mission.from).title : '';
@@ -2415,7 +2536,7 @@ function onSheetClick(e) {
   if (act === 'close') { select(null); return; }
   if (act === 'move') { S.pick = 'move'; SE.play('tap'); renderSheet(); return; }
   if (act === 'cancelPick') { S.pick = null; renderSheet(); return; }
-  if (act === 'stop') { R.orderDirect(w, S.sel.id, null); SE.play('tap'); renderSheet(); S.dirty = true; return; }
+  if (act === 'stop') { doDirect(S.sel.id, null); SE.play('tap'); renderSheet(); S.dirty = true; return; }
   if (act === 'mission') { var u = R.getUnit(w, S.sel.id); startForm(u.cmd); return; }
   if (act === 'pickEnemy') { S.form.target = S.sel.id; S.form.tk = 'enemy'; syncFormPoint(); var c = R.getCmd(w, S.form.to); S.sel = { kind: 'unit', id: c.hq }; S.pick = null; SE.play('tap'); renderSheet(); S.dirty = true; return; }
   if (act === 'cancelForm') { S.form = null; S.pick = null; renderSheet(); S.dirty = true; return; }
@@ -2452,7 +2573,7 @@ function sendForm() {
   var m = { type: f.type, tk: f.tk, place: f.tk === 'place' ? f.place : null, target: f.tk === 'enemy' ? f.target : null, targetName: k0 ? R.UNIT_TYPES[k0.type].name : null,
     friend: f.tk === 'friend' ? f.friend : null, friendName: f0 ? f0.name : null,
     x: Math.round(f.x), y: Math.round(f.y), r: f.r || 400, effort: f.type === 'feint' ? 'feint' : f.effort, manner: f.manner, deadline: f.deadline === 'none' ? null : w.time + (+f.deadline) };
-  var k = R.sendMission(w, me.id, f.to, m);
+  var k = doMission(me.id, f.to, m);
   if (!k) { toast('命令を出せませんでした(届け先がいない)'); SE.play('error'); return false; }
   var to = R.getCmd(w, f.to);
   S.sent[f.to] = k.payload;
@@ -2466,10 +2587,11 @@ function sendForm() {
 function renderLog() {
   var w = S.w, me = R.playerCmd(w), ul = $('logList');
   if (!$('logBox').classList.contains('open')) return;
-  var id = me ? me.id : null;
-  var items = w.log.filter(function (l) { return l.to === id || l.to === 'all'; }).slice(-200).reverse();
+  var id = me ? me.id : S.lastSeat, all = S.mode === 'lab' && !me; // 観戦中は全員の記録を見られる
+  var items = w.log.filter(function (l) { return all || l.to === id || l.to === 'all'; }).slice(-200).reverse();
   ul.innerHTML = items.length ? items.map(function (l) {
-    return '<li class="' + l.kind + '"><time>' + clockShort(l.t) + '</time><span>' + esc(l.text) + '</span></li>';
+    var who = all && l.to !== 'all' ? R.getCmd(w, l.to) : null;
+    return '<li class="' + l.kind + '"><time>' + clockShort(l.t) + '</time><span>' + (who ? '<b style="color:' + (who.side === 'blue' ? PAL.blue : PAL.red) + '">' + esc(who.title) + '</b> ' : '') + esc(l.text) + '</span></li>';
   }).join('') : '<li><time></time><span>まだ何も届いていません。▶で時間を進めます。</span></li>';
 }
 
@@ -2481,14 +2603,20 @@ function renderSeats() {
   function walk(c) { order.push(c); c.subs.forEach(function (id) { var s = R.getCmd(w, id); if (s) walk(s); }); }
   w.cmds.filter(function (c) { return !c.parent; }).forEach(walk);
   w.cmds.forEach(function (c) { if (order.indexOf(c) < 0) order.push(c); });
-  ul.innerHTML = order.map(function (c) {
-    var sw = c.side === 'blue' ? PAL.blue : PAL.red;
-    return '<li><button data-seat="' + c.id + '" style="padding-left:' + (6 + depth(c) * 18) + 'px"' + (me && me.id === c.id ? ' aria-current="true"' : '') + (c.alive ? '' : ' disabled') + '>' +
-      '<span class="sw" style="background:' + sw + '"></span>' + esc(c.title) + '<small>' + R.personality(c) + '・' + R.skillText(c) + '・' + R.obeyText(c) + '</small></button></li>';
+  var taken = seatsTaken();
+  ul.innerHTML = (S.mode === 'lab' ? '<li><button data-seat="__watch"' + (!me ? ' aria-current="true"' : '') + '><span class="sw" style="background:' + PAL.grease + '"></span>観戦する<small>全員AI・両軍を全部見る</small></button></li>' : '') + order.map(function (c) {
+    var sw = c.side === 'blue' ? PAL.blue : PAL.red, who = taken[c.id] && !(me && me.id === c.id) ? taken[c.id] : null;
+    return '<li><button data-seat="' + c.id + '" style="padding-left:' + (6 + depth(c) * 18) + 'px"' + (me && me.id === c.id ? ' aria-current="true"' : '') + (!c.alive ? ' disabled' : who ? ' disabled class="taken"' : '') + '>' +
+      '<span class="sw" style="background:' + sw + '"></span>' + esc(c.title) + '<small>' + (who ? esc(who) + 'が座っている' : R.personality(c) + '・' + R.skillText(c) + '・' + R.obeyText(c)) + '</small></button></li>';
   }).join('');
 }
 function chooseSeat(id) {
+  if (Net.mode === 'guest') { netSend({ t: 'act', a: 'seat', id: id }); SE.play('tab'); toast('席の交代を伝えました'); return true; }
+  var who = seatsTaken()[id];
+  if (who && !(R.playerCmd(S.w) && R.playerCmd(S.w).id === id)) { SE.play('error'); toast(who + 'が座っている席です'); return false; }
+  if (id === '__watch') { R.clearPlayer(S.w); S.sel = null; S.form = null; S.pick = null; S.sent = {}; S.god = true; syncGodBtn(); SE.play('tab'); toast('観戦します(全員AI)'); renderAll(); return true; }
   if (!R.setPlayer(S.w, id)) return false;
+  S.lastSeat = id; netForce();
   S.sel = null; S.form = null; S.pick = null; S.sent = {};
   SE.play('tab');
   toast(R.playerCmd(S.w).title + 'の席に座りました');
@@ -2500,10 +2628,11 @@ function chooseSeat(id) {
 function nowMs() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
 function liveIn(w, me, id) { var k = me.pic.own[id] || me.pic.enemy[id]; return !!k && k.t >= w.time && k.src === 'eye'; }
 function collectFx() {
-  var w = S.w, me = R.playerCmd(w); if (!me) return;
+  var w = S.w, me = R.playerCmd(w); if (!me && !S.god) return;
+  var all = S.god || Net.mode === 'guest'; // 全部見る/親がもう選んで送ってくれた
   var t = nowMs(), seen = 0, budget = 24 - Math.min(20, S.fx.length / 15);
   w.fires.forEach(function (f) {
-    if (!liveIn(w, me, f.a) && !liveIn(w, me, f.b)) return;
+    if (!all && !liveIn(w, me, f.a) && !liveIn(w, me, f.b)) return;
     seen++;
     if (budget-- <= 0) return;
     var j = function () { return (Math.random() - 0.5) * 140; };
@@ -2513,14 +2642,14 @@ function collectFx() {
     for (var i = 0; i < Math.min(3, 1 + f.amt); i++) S.fx.push({ k: 'puff', x: f.bx + j(), y: f.by + j(), born: t + dly + 250 + i * 120, life: 1100, r: 0.6 + Math.random() * 0.8 });
   });
   w.wrecks.forEach(function (d) {
-    if (!liveIn(w, me, d.id) && !(me.pic.enemy[d.id] && w.time - me.pic.enemy[d.id].t <= 2) && !(me.pic.own[d.id] && me.pic.own[d.id].t >= w.time)) return;
+    if (!all && !liveIn(w, me, d.id) && !(me.pic.enemy[d.id] && w.time - me.pic.enemy[d.id].t <= 2) && !(me.pic.own[d.id] && me.pic.own[d.id].t >= w.time)) return;
     S.fx.push({ k: 'boom', x: d.x, y: d.y, born: t, life: 1800, name: d.name });
     SE.play('boom');
   });
   if (S.fx.length > 500) S.fx.splice(0, S.fx.length - 500);
   if (seen && t - S.lastGun > 260) { S.lastGun = t; SE.play('gun', Math.min(5, 1 + Math.floor(seen / 2))); }
   else if (!seen && w.fires.length && t - S.lastRumble > 1600) {
-    var loud = 0; me.sounds.forEach(function (s) { if (s.t === w.time && s.far) loud = Math.max(loud, s.loud); });
+    var loud = 0; (me ? me.sounds : []).forEach(function (s) { if (s.t === w.time && s.far) loud = Math.max(loud, s.loud); });
     if (loud > 0) { S.lastRumble = t; SE.play('rumble', loud); }
   }
 }
@@ -2586,7 +2715,7 @@ function toast(text) {
 function autoPauseOn() { return SE.get('wg-autopause', '1') !== '0'; }
 var PAUSE_KINDS = { order: 1, request: 1, win: 1, lost: 1, warn: 1 };
 function autoPauseCheck() {
-  if (!autoPauseOn()) return true;
+  if (!autoPauseOn() || Net.mode !== 'off') return true; // 対戦中は、ひとりの都合で止めない
   var w = S.w, me = R.playerCmd(w), id = me ? me.id : null;
   for (var i = S.evSeen; i < w.events.length; i++) {
     var ev = w.events[i];
@@ -2596,7 +2725,7 @@ function autoPauseCheck() {
   return true;
 }
 function drainEvents() {
-  var w = S.w, me = R.playerCmd(w), id = me ? me.id : null;
+  var w = S.w, me = R.playerCmd(w), id = me ? me.id : S.lastSeat;
   w.events.forEach(function (ev) {
     if (ev.to !== id && ev.to !== 'all') return;
     if (ev.kind === 'order') SE.play('arrive');
@@ -2637,7 +2766,7 @@ function backToSub() {
 function tapMap(sx, sy) {
   var w = S.w, p = toWorld(sx, sy);
   if (S.pick === 'move' && S.sel) {
-    var ok = R.orderDirect(w, S.sel.id, p.x, p.y, S.directManner || 'normal');
+    var ok = doDirect(S.sel.id, p.x, p.y, S.directManner || 'normal');
     S.pick = null; SE.play(ok ? 'send' : 'error'); toast(ok ? (S.sel.id === R.playerCmd(w).hq ? '動き出しました' : '無線で命令を送りました(5分で届く)') : 'そこへは行けません'); renderSheet(); S.dirty = true; return;
   }
   var h = hitTest(sx, sy);
@@ -2695,8 +2824,14 @@ function onUp(e) {
 }
 
 /* --- 時間 --- */
-function setRunning(v) { S.running = v; S.clock.speed = v ? S.speed : 0; S.clock.last = null; renderBar(); S.dirty = true; }
-function setSpeed(v) { S.speed = v; if (S.running) S.clock.speed = v; SE.play('tab'); renderBar(); }
+function setRunning(v) {
+  if (Net.mode === 'guest') { netSend({ t: 'act', a: 'run', v: !!v }); return; }
+  S.running = v; S.clock.speed = v ? S.speed : 0; S.clock.last = null; renderBar(); S.dirty = true; netForce();
+}
+function setSpeed(v) {
+  if (Net.mode === 'guest') { netSend({ t: 'act', a: 'speed', v: v }); SE.play('tab'); return; }
+  S.speed = v; if (S.running) S.clock.speed = v; SE.play('tab'); renderBar(); netForce();
+}
 
 /* --- 全部描き直す --- */
 function renderAll() { renderBar(); renderOrders(); renderSheet(); renderLog(); S.dirty = true; }
@@ -2710,8 +2845,345 @@ function frame(now) {
     S.dirty = true;
   }
   if (S.running) S.dirty = true;
+  netPump(now);
   if (S.dirty && (now - lastDraw >= 32 || !S.running)) { lastDraw = now; draw(); }
   requestAnimationFrame(frame);
+}
+
+/* ===== 友達と対戦(ブラウザどうしを直接つなぐ) =====
+   部屋を作った人(親)の画面が戦場をまるごと計算し、入った人(子)には、その人の席から分かることだけを送る。
+   子は命令を親へ送るだけ。だから隠れた別働隊のデータは子の画面に届かず、端末ごとに戦況がずれることもない。
+   GitHub Pages に置いたままで動く(サーバーもアカウントも鍵も要らない)。?net=local を付けると、同じブラウザのタブどうしでつなぐ(試し用)。 */
+var NET_APP = 'nisenonamae-wargame';
+var NET_LIB = 'https://cdn.jsdelivr.net/npm/trystero@0.27.0/+esm';
+var SNAP_MS = 250;                       // 子へ戦況を送る間隔
+var CODE_CHARS = 'ACDEFHJKLMNPRTUVWXY3479'; // 読み間違えやすい字は使わない
+var BUILD = (function () {               // 開いている版の目印。中身が1文字でも違えば変わる
+  var t = ''; Array.prototype.forEach.call(document.scripts, function (el) { t += el.textContent; });
+  var h = 2166136261; for (var i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(36);
+})();
+var Net = { mode: 'off', code: null, tx: null, guests: {}, hostId: null, force: false, lastSnap: 0, snapAt: 0, pending: false, seats: {}, state: 'wait', world: false, firstView: false };
+
+function sessGet(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
+function sessPut(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }
+function makeCode() {
+  var a = new Uint8Array(4), s = '';
+  if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(a); else for (var i = 0; i < 4; i++) a[i] = Math.floor(Math.random() * 256);
+  for (var j = 0; j < 4; j++) s += CODE_CHARS[a[j] % CODE_CHARS.length];
+  return s;
+}
+function useLocal() { return /[?&]net=local\b/.test(location.search); }
+
+/* --- つなぎ方(どちらも send / onMsg / onJoin / onLeave / leave をそろえる) --- */
+function localTransport(code) {
+  var me = 'L' + Math.random().toString(36).slice(2, 9), bc = new BroadcastChannel('wg-room-' + code), known = {};
+  var o = { onMsg: null, onJoin: null, onLeave: null };
+  o.send = function (d, to) { bc.postMessage({ k: 'd', from: me, to: to || null, d: d }); };
+  o.leave = function () { try { bc.postMessage({ k: 'bye', from: me }); bc.close(); } catch (e) {} };
+  bc.onmessage = function (e) {
+    var m = e.data; if (!m || m.from === me || (m.to && m.to !== me)) return;
+    if (m.k === 'hi') { if (!known[m.from]) { known[m.from] = 1; bc.postMessage({ k: 'hi', from: me }); if (o.onJoin) o.onJoin(m.from); } return; }
+    if (m.k === 'bye') { if (known[m.from]) { delete known[m.from]; if (o.onLeave) o.onLeave(m.from); } return; }
+    if (m.k === 'd' && o.onMsg) o.onMsg(m.d, m.from);
+  };
+  window.addEventListener('pagehide', function () { o.leave(); });
+  setTimeout(function () { bc.postMessage({ k: 'hi', from: me }); }, 50);
+  return Promise.resolve(o);
+}
+function p2pTransport(code) {
+  return import(NET_LIB).then(function (T) {
+    var room = T.joinRoom({ appId: NET_APP, password: 'wg-' + code, identity: 'none' }, code);
+    var act = room.makeAction('wg');
+    var o = { onMsg: null, onJoin: null, onLeave: null };
+    o.send = function (d, to) { try { var pr = act.send(d, to ? { target: to } : undefined); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {} };
+    o.leave = function () { try { room.leave(); } catch (e) {} };
+    act.onMessage(function (d, ctx) { if (o.onMsg) o.onMsg(d, ctx.peerId); });
+    room.onPeerJoin(function (ctx) { if (o.onJoin) o.onJoin(ctx.peerId); });
+    room.onPeerLeave(function (ctx) { if (o.onLeave) o.onLeave(ctx.peerId); });
+    if (room.onError) room.onError(function (err) { if (err && err.code === 'connection-failed') netStatus('ng', 'この回線では直接つながりませんでした'); });
+    window.addEventListener('pagehide', function () { o.leave(); });
+    return o;
+  });
+}
+function openTransport(code) { return useLocal() ? localTransport(code) : p2pTransport(code); }
+function netSend(d, to) { if (Net.tx) Net.tx.send(d, to || (Net.mode === 'guest' ? Net.hostId : null)); }
+function netForce() {
+  if (Net.mode !== 'host') return;
+  Net.force = true;
+  // 画面の描き直しを待たずに送る(親の画面が裏に回っていても届く)
+  if (!Net.flushT) Net.flushT = setTimeout(function () { Net.flushT = null; netPump(nowMs()); }, 0);
+}
+
+/* --- 見た目 --- */
+function netStatus(kind, text) {
+  Net.state = kind;
+  ['hostDot', 'joinDot'].forEach(function (id) { $(id).className = 'dot ' + kind; });
+  ['hostState', 'joinState'].forEach(function (id) { $(id).textContent = text; });
+  renderNetBadge();
+}
+function renderNetBadge() {
+  var b = $('netBadge'); if (!b) return;
+  if (Net.mode === 'off') { b.hidden = true; return; }
+  b.hidden = false;
+  var n = Object.keys(Net.guests).length;
+  $('netDot').className = 'dot ' + (Net.mode === 'host' ? (n ? 'ok' : 'wait') : Net.state);
+  $('netText').textContent = Net.code + (Net.mode === 'host' ? (n ? '・' + n + '人' : '・待機') : Net.state === 'ok' ? '・対戦中' : '・待機');
+}
+function showMismatch() { $('lostDlg').classList.add('open'); }
+function seatsTaken() {
+  if (Net.mode === 'guest') return Net.seats || {};
+  var t = {}; Object.keys(Net.guests).forEach(function (id) { var g = Net.guests[id]; if (g.seat) t[g.seat] = '友達'; });
+  return t;
+}
+
+/* --- 命令の窓口(子のときは親へ送る) --- */
+function doDirect(unitId, x, y, manner) {
+  if (Net.mode === 'guest') {
+    var ok = R.orderDirect(S.w, unitId, x, y, manner); // 手元の地図で行けるか確かめる(本物は親が動かす)
+    if (ok) netSend({ t: 'act', a: 'direct', unit: unitId, x: x == null ? null : Math.round(x), y: y == null ? null : Math.round(y), manner: manner || 'normal' });
+    return ok;
+  }
+  var r = R.orderDirect(S.w, unitId, x, y, manner); netForce(); return r;
+}
+function doMission(fromId, toId, m) {
+  if (Net.mode === 'guest') {
+    var w = S.w, from = R.getCmd(w, fromId), to = R.getCmd(w, toId);
+    if (!from || !to || !to.alive) return null;
+    netSend({ t: 'act', a: 'mission', to: toId, m: m });
+    var p = {}; for (var f in m) p[f] = m[f]; p.from = fromId; p.issuedAt = w.time;
+    return { payload: p, via: from.subs.length && to.subs.length ? 'radio' : 'runner' };
+  }
+  var k = R.sendMission(S.w, fromId, toId, m); netForce(); return k;
+}
+
+/* --- 親 --- */
+function netHost(code) {
+  code = code || makeCode();
+  Net.mode = 'host'; Net.code = code; S.mode = 'net';
+  try { history.replaceState(null, '', location.pathname + location.search + '#host=' + code); } catch (e) {}
+  $('roomCode').textContent = code;
+  netStatus('wait', 'つなぐ準備をしています…');
+  openTransport(code).then(function (tx) {
+    Net.tx = tx;
+    tx.onJoin = function (id) { tx.send({ t: 'ping' }, id); };
+    tx.onMsg = function (d, from) { hostOnMsg(d, from); };
+    tx.onLeave = function (id) { hostDrop(id); };
+    netStatus('wait', '友達を待っています');
+  }, function () { netStatus('ng', 'つなぐ部品を読み込めませんでした(ネットにつながっていますか)'); });
+}
+function freeSeat(c) { var w = S.w; return !!c && c.alive && c.id !== w.player && !(w.humans && w.humans[c.id]); }
+function setGuestSeat(g, id) {
+  var w = S.w;
+  if (g.seat) R.setHuman(w, g.seat, false);
+  g.seat = id || null; if (id) g.lastSeat = id;
+  g.seatTitle = id ? R.getCmd(w, id).title : null; g.lastSeq = 0; g.resetLog = true;
+  if (id) R.setHuman(w, id, true);
+}
+function assignSeat(g, wantTitle) {
+  var w = S.w, me = R.playerCmd(w), pick = null;
+  if (wantTitle) pick = w.cmds.filter(function (c) { return c.title === wantTitle && freeSeat(c); })[0] || null;
+  if (!pick) { var other = me && me.side === 'red' ? 'blue' : 'red'; pick = w.cmds.filter(function (c) { return !c.parent && c.side === other && freeSeat(c); })[0] || null; }
+  if (!pick) pick = w.cmds.filter(freeSeat)[0] || null;
+  setGuestSeat(g, pick ? pick.id : null);
+}
+function hostOnMsg(d, from) {
+  if (!d || !d.t) return;
+  if (d.t === 'hello') {
+    if (d.build !== BUILD) { Net.tx.send({ t: 'mismatch' }, from); showMismatch(); return; }
+    var g = Net.guests[from], fresh = !g;
+    if (!g) g = Net.guests[from] = { id: from, seat: null, lastSeat: null, lastSeq: 0, resetLog: true, fires: [], wrecks: [], lastTime: -1 };
+    if (!g.seat) assignSeat(g, d.want);
+    Net.tx.send({ t: 'welcome' }, from);
+    netForce();
+    if (fresh) { toast('友達がつながりました(' + (g.seat ? R.getCmd(S.w, g.seat).title : '席なし') + ')'); SE.play('arrive'); }
+    netStatus('ok', Object.keys(Net.guests).length + '人つながっています');
+    renderBar();
+    return;
+  }
+  var g2 = Net.guests[from]; if (!g2) return;
+  if (d.t === 'act') hostAct(g2, d);
+}
+function hostDrop(id) {
+  var g = Net.guests[id]; if (!g) return;
+  if (g.seat) R.setHuman(S.w, g.seat, false);
+  delete Net.guests[id];
+  toast('友達が抜けました。席はAIが引き継ぎます'); SE.play('error');
+  var n = Object.keys(Net.guests).length;
+  netStatus(n ? 'ok' : 'wait', n ? n + '人つながっています' : '友達を待っています');
+  renderBar();
+}
+function hostAct(g, d) {
+  var w = S.w, me = g.seat ? R.getCmd(w, g.seat) : null;
+  if (d.a === 'run') { if (!!d.v !== S.running) { setRunning(!!d.v); toast(d.v ? '友達が時間を進めました' : '友達が止めました'); } }
+  else if (d.a === 'speed') { if ([60, 300, 1200, 3600].indexOf(+d.v) >= 0) { setSpeed(+d.v); } }
+  else if (d.a === 'seat') {
+    var c = R.getCmd(w, d.id);
+    if (c && (c.id === g.seat || freeSeat(c))) setGuestSeat(g, c.id);
+    else Net.tx.send({ t: 'say', text: 'その席には座れません' }, g.id);
+  }
+  else if (d.a === 'direct' && me) R.orderDirect(w, d.unit, d.x, d.y, d.manner, me.id);
+  else if (d.a === 'mission' && me && d.m) { var to = R.getCmd(w, d.to); if (to && to.alive && to.side === me.side) R.sendMission(w, me.id, to.id, d.m); }
+  netForce(); S.dirty = true;
+}
+function netTick() {
+  // 1分ごと:子それぞれに、その席から見えた撃ち合い・壊滅だけをためておく
+  if (Net.mode !== 'host') return;
+  var w = S.w;
+  Object.keys(Net.guests).forEach(function (id) {
+    var g = Net.guests[id], me = g.seat ? R.getCmd(w, g.seat) : null; if (!me) return;
+    w.fires.forEach(function (f) { if (liveIn(w, me, f.a) || liveIn(w, me, f.b)) g.fires.push(f); });
+    w.wrecks.forEach(function (d) { if (liveIn(w, me, d.id) || (me.pic.enemy[d.id] && w.time - me.pic.enemy[d.id].t <= 2) || (me.pic.own[d.id] && me.pic.own[d.id].t >= w.time)) g.wrecks.push(d); });
+    if (g.fires.length > 150) g.fires.splice(0, g.fires.length - 150);
+  });
+}
+var U_DROP = { path: 1, obs: 1 };
+function stripObj(o, drop) { var r = {}; for (var k in o) if (!drop[k]) r[k] = o[k]; return r; }
+function viewFor(g) {
+  // 子の席から分かることだけ。敵は「今その席の状況図に目で見えているもの」だけ本当の位置を送る
+  var w = S.w, me = g.seat ? R.getCmd(w, g.seat) : null, last = me || (g.lastSeat ? R.getCmd(w, g.lastSeat) : null), side = last ? last.side : 'red';
+  var units = [], cmds = [];
+  w.units.forEach(function (u) {
+    if (u.side === side) { units.push(stripObj(u, U_DROP)); return; }
+    var k = me && me.pic.enemy[u.id];
+    if (u.alive && k && k.t >= w.time && k.src === 'eye') units.push({ id: u.id, side: u.side, type: u.type, name: u.name, x: u.x, y: u.y, px: u.px, py: u.py, alive: true, cmd: null });
+  });
+  w.cmds.forEach(function (c) {
+    if (c.side === side) { var o = stripObj(c, { pic: 1 }); o.pic = c === me ? c.pic : { own: {}, enemy: {} }; cmds.push(o); }
+    else cmds.push({ id: c.id, side: c.side, name: c.name, title: c.title, bold: c.bold, skill: c.skill, obey: c.obey, parent: c.parent, subs: c.subs, units: [], hq: null, alive: c.alive, ctrl: c.ctrl, mission: null, pic: { own: {}, enemy: {} }, notes: [], sounds: [], subNotes: {}, inbox: [] });
+  });
+  var id = g.seat || g.lastSeat, logs = [];
+  w.log.forEach(function (e) { if (e.seq > g.lastSeq && (e.to === id || (e.to === 'all' && (!e.side || e.side === side)))) logs.push(e); });
+  g.lastSeq = w.logSeq || 0;
+  var seats = {}; if (w.player) seats[w.player] = '部屋を作った人';
+  Object.keys(Net.guests).forEach(function (k2) { var o2 = Net.guests[k2]; if (o2 !== g && o2.seat) seats[o2.seat] = '友達'; });
+  var v = { t: 'view', seed: S.seed, time: w.time, seat: g.seat, units: units, cmds: cmds, log: logs, resetLog: g.resetLog, fires: g.fires, wrecks: g.wrecks, running: S.running, speed: S.speed, seats: seats };
+  g.fires = []; g.wrecks = []; g.resetLog = false;
+  return v;
+}
+function netPump(now) {
+  if (Net.mode !== 'host' || !Net.tx) return;
+  var ids = Object.keys(Net.guests); if (!ids.length) { Net.force = false; return; }
+  if (!Net.force && !(S.running && now - Net.lastSnap >= SNAP_MS)) return;
+  var forced = Net.force; Net.force = false; Net.lastSnap = now;
+  ids.forEach(function (id) {
+    var g = Net.guests[id];
+    if (!forced && g.lastTime === S.w.time) return;
+    g.lastTime = S.w.time;
+    Net.tx.send(viewFor(g), id);
+  });
+}
+function netAfterNewGame() {
+  if (Net.mode !== 'host') return;
+  Object.keys(Net.guests).forEach(function (id) {
+    var g = Net.guests[id], t = g.seatTitle; g.seat = null; g.lastSeat = null;
+    var c = t ? S.w.cmds.filter(function (k) { return k.title === t && freeSeat(k); })[0] : null;
+    if (c) setGuestSeat(g, c.id); else assignSeat(g);
+    g.fires = []; g.wrecks = []; g.lastTime = -1;
+  });
+  Net.force = true;
+}
+
+/* --- 子 --- */
+function GuestClock() { this.speed = 0; this.last = null; this.onTick = null; }
+GuestClock.prototype.advance = function () { if (Net.pending) { Net.pending = false; return 1; } return 0; };
+GuestClock.prototype.frac = function () { var dur = Math.max(SNAP_MS, 60000 / Math.max(1, S.speed || 300)); return Math.min(1, (nowMs() - Net.snapAt) / dur); };
+function netJoin(code) {
+  code = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (code.length !== 4) { netStatus('ng', 'コードは4文字です'); SE.play('error'); return; }
+  if (Net.tx) return;
+  Net.mode = 'guest'; Net.code = code; S.mode = 'net';
+  try { history.replaceState(null, '', location.pathname + location.search + '#room=' + code); } catch (e) {}
+  netStatus('wait', '部屋を探しています…');
+  openTransport(code).then(function (tx) {
+    Net.tx = tx;
+    var hello = function (to) { tx.send({ t: 'hello', build: BUILD, want: sessGet('wg-seat') }, to); };
+    tx.onJoin = function (id) { hello(id); };
+    tx.onMsg = function (d, from) {
+      if (!d || !d.t) return;
+      if (d.t === 'ping') { hello(from); return; }
+      if (d.t === 'mismatch') { showMismatch(); return; }
+      if (d.t === 'welcome') { Net.hostId = from; netStatus('ok', 'つながりました'); return; }
+      if (from !== Net.hostId) return;
+      if (d.t === 'view') applyView(d);
+      else if (d.t === 'say') { toast(d.text); SE.play('error'); }
+    };
+    tx.onLeave = function (id) {
+      if (id !== Net.hostId) return;
+      Net.hostId = null; S.running = false;
+      netStatus('wait', '親との接続が切れました。親が開き直すと自動でつながります');
+      toast('親との接続が切れました'); SE.play('error'); renderBar();
+    };
+  }, function () { netStatus('ng', 'つなぐ部品を読み込めませんでした(ネットにつながっていますか)'); });
+}
+function applyView(v) {
+  var w = S.w;
+  if (!Net.world || S.seed !== v.seed) { // 地形は種から手元で作る(送らない)
+    S.seed = v.seed; w = S.w = R.createWorld({ seed: v.seed, empty: true });
+    S.clock = new GuestClock(); S.terrain = null; S.vs = null; S.fx = []; S.sel = null; S.form = null; S.pick = null; S.sent = {};
+    Net.world = true; layout(); fitView();
+  }
+  var prev = {}; w.units.forEach(function (u) { prev[u.id] = u; });
+  v.units.forEach(function (u) { var p = prev[u.id], lp = p ? lerpPos(p) : null; u.px = lp ? lp.x : u.x; u.py = lp ? lp.y : u.y; });
+  var seatChanged = w.player !== v.seat;
+  w.units = v.units; w.cmds = v.cmds; w.time = v.time; w.player = v.seat; w.msgs = []; w.humans = {};
+  if (v.resetLog) { w.log = v.log.slice(); w.events = []; }
+  else v.log.forEach(function (e) { w.log.push(e); w.events.push(e); });
+  if (w.log.length > 600) w.log.splice(0, w.log.length - 600);
+  w.fires = v.fires || []; w.wrecks = v.wrecks || [];
+  Net.seats = v.seats || {};
+  S.running = !!v.running; S.speed = v.speed || S.speed;
+  if (seatChanged) {
+    S.sel = null; S.form = null; S.pick = null; S.sent = {}; S.vs = null;
+    var c = v.seat ? R.getCmd(w, v.seat) : null;
+    if (c) { S.lastSeat = c.id; sessPut('wg-seat', c.title); toast(c.title + 'の席に座りました'); }
+  }
+  if (!Net.firstView) { Net.firstView = true; $('modeDlg').classList.remove('open'); $('intro').classList.remove('open'); SE.play('arrive'); }
+  if (S.sel && S.sel.kind === 'unit' && !(R.playerCmd(w) && R.playerCmd(w).pic.own[S.sel.id])) S.sel = null;
+  if (w.fires.length || w.wrecks.length) collectFx();
+  Net.snapAt = nowMs(); Net.pending = true; S.dirty = true;
+}
+
+/* --- 遊び方を選ぶ --- */
+function showPane(id) { ['paneMode', 'paneRoom', 'paneHost', 'paneJoin'].forEach(function (p) { $(p).hidden = p !== id; }); }
+function syncGodBtn() { var b = $('godBtn'); b.hidden = S.mode !== 'lab'; b.setAttribute('aria-pressed', String(S.god)); }
+function pickMode(m) {
+  SE.play('tap');
+  if (m === 'cpu') { S.mode = 'cpu'; S.god = false; syncGodBtn(); $('modeDlg').classList.remove('open'); $('intro').classList.add('open'); return; }
+  if (m === 'lab') { S.mode = 'lab'; S.god = true; syncGodBtn(); R.clearPlayer(S.w); S.sel = null; renderAll(); $('modeDlg').classList.remove('open'); toast('実験室:両軍が全部見えます。▶で進めます'); return; }
+  showPane('paneRoom');
+}
+function inviteUrl() { return location.origin + location.pathname + location.search + '#room=' + Net.code; }
+function bindNet() {
+  Array.prototype.forEach.call(document.querySelectorAll('[data-mode]'), function (b) { b.onclick = function () { pickMode(b.dataset.mode); }; });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-back]'), function (b) { b.onclick = function () { showPane(b.dataset.back); SE.play('tap'); }; });
+  $('mkRoom').onclick = function () { SE.play('tap'); showPane('paneHost'); if (!Net.tx) netHost(); };
+  $('goJoin').onclick = function () { SE.play('tap'); showPane('paneJoin'); setTimeout(function () { $('codeIn').focus(); }, 30); };
+  $('joinBtn').onclick = function () { SE.play('tap'); netJoin($('codeIn').value); };
+  $('codeIn').addEventListener('keydown', function (e) { if (e.key === 'Enter') netJoin($('codeIn').value); });
+  $('shareBtn').onclick = function () {
+    var url = inviteUrl();
+    if (navigator.share) { navigator.share({ title: 'ウォーゲームで対戦', text: '部屋のコード ' + Net.code, url: url }).catch(function () {}); return; }
+    if (navigator.clipboard) navigator.clipboard.writeText(url).then(function () { toast('招待リンクをコピーしました'); }, function () { toast(url); });
+    else toast(url);
+  };
+  $('hostGo').onclick = function () { SE.play('tap'); $('modeDlg').classList.remove('open'); $('intro').classList.add('open'); };
+  $('netBadge').onclick = function () { if (Net.mode === 'host') { showPane('paneHost'); $('hostGo').textContent = '閉じる'; $('hostGo').onclick = function () { $('modeDlg').classList.remove('open'); }; $('modeDlg').classList.add('open'); } else toast(Net.state === 'ok' ? '部屋 ' + Net.code + ' につながっています' : '部屋 ' + Net.code + ' の親を待っています'); };
+  $('reloadBtn').onclick = function () { location.reload(); };
+  $('godBtn').onclick = function () {
+    if (!R.playerCmd(S.w)) { toast('観戦中は全部見えます'); return; }
+    S.god = !S.god; syncGodBtn(); SE.play('tab'); renderOrders(); S.dirty = true;
+  };
+  $('reMode').onclick = function () { if (Net.tx) Net.tx.leave(); try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} location.reload(); };
+  var openSet = $('setBtn').onclick;
+  $('setBtn').onclick = function () { openSet(); var guest = Net.mode === 'guest'; $('newMap').disabled = guest; $('restart').disabled = guest; $('hostOnly').hidden = !guest; };
+}
+function boot() {
+  newGame(S.seed);
+  var h = location.hash, m;
+  if ((m = /room=([A-Za-z0-9]{4})/.exec(h))) { showPane('paneJoin'); $('codeIn').value = m[1].toUpperCase(); netJoin(m[1]); }
+  else if ((m = /host=([A-Za-z0-9]{4})/.exec(h))) { showPane('paneHost'); netHost(m[1].toUpperCase()); }
+  else showPane('paneMode');
 }
 
 /* --- つなぐ --- */
@@ -2755,7 +3227,8 @@ function bind() {
 }
 
 bind();
-newGame(S.seed);
+bindNet();
+boot();
 requestAnimationFrame(frame);
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
 
@@ -2763,7 +3236,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.se
 window.__wargame = {
   rules: R, SE: SE,
   get world() { return S.w; }, get state() { return S; },
-  newGame: newGame, setRunning: setRunning, setSpeed: setSpeed, chooseSeat: chooseSeat,
+  net: Net, netView: function () { var g = Net.guests[Object.keys(Net.guests)[0]]; return g ? JSON.stringify(viewFor(g)).length : 0; }, netJoin: netJoin, netHost: netHost, pickMode: pickMode, newGame: newGame, setRunning: setRunning, setSpeed: setSpeed, chooseSeat: chooseSeat,
   select: select, startForm: startForm, sendForm: sendForm, tapWorld: function (x, y) { var p = toScreen(x, y); tapMap(p.x, p.y); },
   setPlace: function (id) { S.form.place = id; syncFormPoint(); renderSheet(); },
   renderAll: renderAll, draw: function () { draw(); }, collectFx: collectFx, viewshedImage: viewshedImage, frame: function (ms) { var n = S.clock.advance(ms); if (n || S.pauseReason) { drainEvents(); renderAll(); } return n; }
