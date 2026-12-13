@@ -1,5 +1,5 @@
 // 通信できるときは常に最新を取り、つながらないときだけ保存しておいたものを使う
-const CACHE = 'wargame-v1';
+const CACHE = 'kaisen-v1';
 self.addEventListener('install', e => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(
   caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())

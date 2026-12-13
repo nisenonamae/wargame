@@ -1,0 +1,11 @@
+import os
+d=os.path.dirname(os.path.abspath(__file__))
+root=os.path.dirname(d)
+page=open(os.path.join(d,'page.html'),encoding='utf-8').read()
+eng=open(os.path.join(d,'engine.js'),encoding='utf-8').read()
+ui=open(os.path.join(d,'ui.js'),encoding='utf-8').read()
+net=open(os.path.join(d,'net.js'),encoding='utf-8').read()
+ui=ui.replace('/*NET*/', net)
+out=page.replace('/*ENGINE*/', eng).replace('/*UI*/', ui)
+open(os.path.join(root,'index.html'),'w',encoding='utf-8').write(out)
+print('built', len(out))
