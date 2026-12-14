@@ -128,7 +128,7 @@ function makeUnit(side, type, cx, cy, face, files, ranks, sf, sr, opt) {
     };
     if (officer) { s.courage = 0.95; s.skill = 0.85; s.disc = 0.95; s.age = Math.round(between(30, 50)); u.officer = s.id; }
     if (opt.stats) for (var k in opt.stats) s[k] = opt.stats[k];
-    s.ord = r; s.rk = r; s.bal = 1; s.w = { head: 0, torso: 0, armL: 0, armR: 0, legL: 0, legR: 0 }; s.bleed = 0; s.fallT = 0; s.disarmed = false;
+    s.ord = r; s.rk = r; s.srWant = s.sr; s.srAt = 0; s.jx = 0; s.jy = 0; s.settled = true; s.lag = between(0.3, 1.2) * (1.6 - s.disc); s.ph = 'press'; s.phSeen = 'press'; s.phAt = 0; s.myOrder = u.order; s.ordSeen = u.order; s.ordAt = 0; s.bal = 1; s.w = { head: 0, torso: 0, armL: 0, armR: 0, legL: 0, legR: 0 }; s.bleed = 0; s.fallT = 0; s.disarmed = false;
     var p = slotPos(u, s); s.x = p.x; s.y = p.y;
     soldiers.push(s);
   }
@@ -268,7 +268,7 @@ function closeRanks() {
         var tired = a.stam < 0.55 || a.fat > 0.35 || woundSum(a) >= 2;
         if ((hurt || (tired && u.phase === 'ease')) && b.stam > 0.75 && woundSum(b) < 2 && !a.act) { var q = a.ord; a.ord = b.ord; b.ord = q; L[0] = b; L[1] = a; }
       }
-      L.forEach(function (s, i) { s.sr = ((u.ranks - 1) / 2 - i) * u.sr; s.rk = i; });
+      L.forEach(function (s, i) { var w = ((u.ranks - 1) / 2 - i) * u.sr; if (w !== s.srWant) { s.srWant = w; s.srAt = S.t + s.lag * between(0.5, 2); } s.rk = i; });
     });
   });
 }
@@ -315,11 +315,32 @@ function stepSoldiers() {
       if (off && off.state === 'ok' && dist(off, s) < 18 && s.fear < s.courage * 0.55 && (!e || ed > 20)) { s.state = 'ok'; feed(s.name + 'が踏みとどまった', ''); }
       if (s.y < -3 || s.y > H + 3 || s.x < -3 || s.x > W + 3) { s.state = 'gone'; continue; }
     } else {
-      var slot = u.free ? null : slotPos(u, s);
-      if (s.mounted && u.order === 'rally') { e = null; ed = 1e9; }
-      if (slot) { tx = slot.x; ty = slot.y; wantFace = u.face; }
+      // 号令は一人ひとりに少し遅れて届く(聞こえて、気づいて、動き出すまで)。戦っている最中の者・血の気の多い者ほど遅い
+      if (!u.free) {
+        if (s.phSeen !== u.phase) { s.phSeen = u.phase; s.phAt = S.t + s.lag * (s.engaged ? 1.5 + 2 * s.aggr : 1) * between(0.6, 1.6); }
+        if (S.t >= s.phAt) s.ph = u.phase;
+        if (s.ordSeen !== u.order) { s.ordSeen = u.order; s.ordAt = S.t + s.lag * (s.engaged ? 1.5 + 2.5 * s.aggr : 1) * between(0.6, 1.8); if (u.order === 'rally') { var ra = rnd() * 6.283, rr = between(2, 8); s.rjx = Math.cos(ra) * rr; s.rjy = Math.sin(ra) * rr; } }
+        if (S.t >= s.ordAt) s.myOrder = u.order;
+        if (s.sr !== s.srWant && S.t >= s.srAt) s.sr = s.srWant;
+      }
+      var slot = u.free ? null : slotPos(u, s), goal = null;
+      if (s.mounted && s.myOrder === 'rally') { e = null; ed = 1e9; }
+      if (slot) {
+        // 持ち場はおおよそ。規律の低い者ほどゆるく、勇ましい者は前へ、怖い者は後ろへ下がりがち(列はでこぼこになる)
+        var loose = 0.12 + 0.45 * (1 - s.disc) + (s.mounted ? 0.7 : 0);
+        s.jx = clamp(s.jx + (rnd() - 0.5) * 0.5 * DT, -loose, loose); s.jy = clamp(s.jy + (rnd() - 0.5) * 0.5 * DT, -loose, loose);
+        var fwd = clamp((s.rk === 0 ? (s.aggr - 0.5) * 0.5 + (s.courage - 0.5) * 0.4 : 0) - s.fear * 0.7, -0.9, 0.4), ufx = Math.cos(u.face), ufy = Math.sin(u.face);
+        goal = { x: slot.x + s.jx + ufx * fwd, y: slot.y + s.jy + ufy * fwd };
+        if (s.mounted && s.myOrder === 'rally' && Math.hypot(u.cx - u.rp.x, u.cy - u.rp.y) > 2) goal = { x: u.rp.x + s.rjx, y: u.rp.y + s.rjy }; // ばらばらに離れ、集合地点のまわりに思い思いに集まる
+        var gd = Math.hypot(goal.x - s.x, goal.y - s.y), tol = 0.2 + 0.45 * (1 - s.disc) + (s.mounted ? 0.9 : 0);
+        if (s.settled && gd > tol * 1.8) s.settled = false; else if (!s.settled && gd < tol * 0.5) s.settled = true;
+        if (s.settled) { tx = s.x; ty = s.y; } else { tx = goal.x; ty = goal.y; }
+        wantFace = u.face;
+        if (e && e.state === 'ok' && ed < 10) wantFace = Math.atan2(e.y - s.y, e.x - s.x); // 近くの敵から目を離さない
+        else if (gd > 2.5) wantFace = Math.atan2(goal.y - s.y, goal.x - s.x); // 遠くへ動くときは進む方を向いて歩く
+      }
       var reach = T.reach;
-      var easing = !u.free && u.phase === 'ease';
+      var easing = !u.free && s.ph === 'ease';
       if (easing && e && ed < reach + 3) {
         // 息継ぎ:隊の位置まで下がり、盾を構えて相手から目を離さない
         s.engaged = ed < reach + 0.35; wantFace = Math.atan2(e.y - s.y, e.x - s.x); sp = T.walk * 0.7;
@@ -342,9 +363,9 @@ function stepSoldiers() {
         var k = u.free || s.mounted ? 1 : clamp(1.1 - s.disc, 0.25, 0.8);
         var gx = e.x - (e.x - s.x) / ed * reach * 0.85, gy = e.y - (e.y - s.y) / ed * reach * 0.85;
         tx = tx * (1 - k) + gx * k; ty = ty * (1 - k) + gy * k; wantFace = Math.atan2(e.y - s.y, e.x - s.x);
-        sp = s.mounted && u.order === 'charge' ? T.run : T.walk * (u.free ? 0.8 : 1.3);
-      } else if (s.mounted && u.order === 'charge') sp = T.run;
-      else if (slot && Math.hypot(slot.x - s.x, slot.y - s.y) > 3) sp = s.mounted && u.order === 'rally' ? T.run * 0.8 : T.walk * 1.6;
+        sp = s.mounted && s.myOrder === 'charge' ? T.run : T.walk * (u.free ? 0.8 : 1.3);
+      } else if (s.mounted && s.myOrder === 'charge') sp = T.run;
+      else if (goal && Math.hypot(goal.x - s.x, goal.y - s.y) > 3) sp = s.mounted && s.myOrder === 'rally' ? T.run * between(0.6, 0.85) : T.walk * 1.6;
       if (s.mounted && e && e.state === 'ok' && ed < 1.6 && !s.impacted && Math.hypot(s.vx, s.vy) > 3) chargeHit(s, e);
       fight(s);
       // 心
@@ -357,7 +378,7 @@ function stepSoldiers() {
       if (s.disarmed) df += 0.04 * DT;
       df += (1 - s.stam) * 0.02 * DT;
       if (allies >= 20) df -= 0.003 * DT;
-      if (!u.free && u.phase === 'ease') df -= 0.004 * DT;
+      if (!u.free && s.ph === 'ease') df -= 0.004 * DT;
       if (off && off !== s && off.state === 'ok' && dist(off, s) < 14 && s.fear > 0.15) df -= 0.006 * DT;
       if (!e || ed > 15) df -= 0.04 * DT;
       s.fear = clamp(s.fear + df, 0, 1.6);
@@ -371,6 +392,12 @@ function stepSoldiers() {
     var dx2 = tx - s.x, dy2 = ty - s.y, dd = Math.sqrt(dx2 * dx2 + dy2 * dy2), want = Math.min(sp, dd * 2.5);
     if (s.act === 'stagger') want *= 0.2;
     var dvx = dd > 0.01 ? dx2 / dd * want : 0, dvy = dd > 0.01 ? dy2 / dd * want : 0, inert = s.mounted ? 0.92 : 0.8;
+    if (s.mounted && s.state === 'ok') {
+      // 馬は横へは滑らない:向いている方へしか速く進めず、曲がりながら目当てへ向かう
+      if (dd > 1.5 && !s.engaged) wantFace = Math.atan2(dy2, dx2);
+      var mk = Math.max(0.12, Math.cos(angDiff(s.face, Math.atan2(dy2, dx2))));
+      if (want > 0.8) { dvx = Math.cos(s.face) * want * mk; dvy = Math.sin(s.face) * want * mk; }
+    }
     s.vx = s.vx * inert + dvx * (1 - inert); s.vy = s.vy * inert + dvy * (1 - inert);
     var rad = s.mounted ? 1.1 : 0.42;
     near(s.x, s.y, 2.4, function (o) {
@@ -468,7 +495,7 @@ function fight(s) {
   // 隙を見たら迷わず打ち込む。そうでなければ構えて機を待つ
   var open = isOpen(best);
   if (open && !units[best.unit].free && !best.mounted && best.state === 'ok' && best.act === 'recover' && best.bal >= 0.4 && best.act !== 'stagger' && flanked(best)) open = false; // 隊列の中では、打ち込んだ直後の隙を隣がかばう
-  if (!units[s.unit].free && units[s.unit].phase === 'ease' && !open && !s.counter) { s.act = 'guard'; s.actT = 0.2; return; }
+  if (!units[s.unit].free && s.ph === 'ease' && !open && !s.counter) { s.act = 'guard'; s.actT = 0.2; return; }
   var line = !units[s.unit].free && !s.mounted;
   var urge = 0.35 + 0.9 * s.aggr + (open ? (line ? 1.6 : 4) : 0) + (s.counter ? 2 : 0) - (1 - s.stam) * 1.4;
   if (!open) urge *= line ? 0.09 : 0.5; // 隙がなければ構えて探り合う。隊列の中では、盾の陰から相手の隙をうかがう時間がほとんど
