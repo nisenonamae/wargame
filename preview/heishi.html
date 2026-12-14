@@ -90,7 +90,7 @@ var GIVEN = ['源三','弥助','与一','権六','藤吉','小太郎','又八','
 var HOME = ['山辺','川口','坂下','石原','竹内','小野','深田','大森','岩井','北村','杉原','長尾','柴田','上野','松浦','高橋','野口','池上'];
 var TYPES = {
   spear: { name: '槍兵', reach: 2.6, walk: 1.2, run: 3.0, armor: [0.3, 0.5], helm: [0.3, 0.6], shield: [0.5, 0.7], vet: 0.3, disc: [0.5, 0.9] },
-  sword: { name: '剣兵', reach: 1.4, walk: 1.3, run: 3.2, armor: [0.35, 0.6], helm: [0.35, 0.7], shield: [0.65, 0.9], vet: 0.35, disc: [0.4, 0.8] },
+  sword: { name: '剣兵', reach: 1.65, walk: 1.3, run: 3.2, armor: [0.35, 0.6], helm: [0.35, 0.7], shield: [0.65, 0.9], vet: 0.35, disc: [0.4, 0.8] },
   cav:   { name: '騎兵', reach: 1.8, walk: 2.5, run: 7.5, armor: [0.45, 0.65], helm: [0.5, 0.8], shield: [0.4, 0.6], vet: 0.55, disc: [0.5, 0.85] }
 };
 /* 攻めの手:溜めの長さ・重さ・当たりやすい所。受けやすさ(盾/受け流し/かわし)の倍率 */
@@ -241,7 +241,7 @@ function stepSoldiers() {
       if (e && e.state === 'ok' && ed < reach + 0.35) {
         // 間合いの中:自分の得意な間合いを保とうとする(後ろが詰まっていれば下がれない)
         s.engaged = true; wantFace = Math.atan2(e.y - s.y, e.x - s.x);
-        var keep = s.type === 'spear' ? 2.0 : s.mounted ? 1.4 : 1.05;
+        var keep = s.type === 'spear' ? 2.0 : s.mounted ? 1.4 : 1.3;
         var gap = ed - keep;
         if (gap < -0.2 && !behindFree(s, wantFace)) gap = 0;
         tx = s.x + (e.x - s.x) / ed * gap * 0.6; ty = s.y + (e.y - s.y) / ed * gap * 0.6;
@@ -558,7 +558,7 @@ function drawSoldier(o, s) {
   if (o.officer) { g.fillStyle = '#e3b234'; g.beginPath(); g.moveTo(x, y - r - 9); g.lineTo(x + 8, y - r - 6); g.lineTo(x, y - r - 3); g.closePath(); g.fill(); g.strokeStyle = '#1f2622'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(x, y - r); g.lineTo(x, y - r - 10); g.stroke(); }
   if (detail && o.state === 'ok' && S.scene !== 'battle') {
     // 体力(緑)と息(青)を体の右横に縦の棒で
-    var bh = 1.1 * s, bx = x + r + 0.5 * s, by = y - bh / 2;
+    var bh = 1.1 * s, bx = o.side === 'blue' ? x + r + 0.5 * s : x - r - 0.5 * s - 10, by = y - bh / 2;
     g.fillStyle = 'rgba(20,20,20,0.5)'; g.fillRect(bx, by, 4, bh); g.fillRect(bx + 6, by, 4, bh);
     var h1 = bh * clamp(o.hp / o.maxHp, 0, 1), h2 = bh * clamp(o.stam, 0, 1);
     g.fillStyle = '#6fcf7a'; g.fillRect(bx, by + bh - h1, 4, h1);
