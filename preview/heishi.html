@@ -54,6 +54,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #feed li.def { border-left: 3px solid #8fb7ff; }
 #feed li.hit { border-left: 3px solid #ff5a3c; }
 #feed li.cmd { border-left: 3px solid var(--gold); }
+#card .epi { margin-top: 8px; padding: 6px 8px; border-left: 3px solid #8a2a1e; background: rgba(60,40,20,.06); font-size: 12.5px; line-height: 1.6; color: #3a3128; }
 @keyframes in { from { opacity: 0; transform: translateY(6px); } }
 @media (max-width: 680px) { #feed { width: 56vw; } #feed li { font-size: 11px; } }
 @media (prefers-reduced-motion: reduce) { #feed li { animation: none; } }
@@ -576,6 +577,16 @@ function think(s, u) {
   s.dangerA = Math.hypot(dx, dy) > 0.15 ? Math.atan2(dy, dx) : null;
   s.pref = null; s.coverPos = null;
   var it = 'hold', lab = null;
+  // 倒れた仲間を引きずって下げる(隊列の二列目から後ろの者が、敵がすぐそばにいないときに)
+  if (s.rescueId != null) { var c0 = soldiers[s.rescueId]; if (c0.state === 'down' && !c0.saved && c0.rescuer === s.id) { s.intent = 'rescue'; s.intentLabel = '倒れた' + c0.name + 'を後ろへ引きずる'; return; } s.rescueId = null; }
+  if (!u.free && !s.mounted && s.rk >= 1 && !s.engaged && s.stam > 0.4 && fearRatio(s) < 0.8 && S.downs.length) {
+    for (var di = 0; di < S.downs.length; di++) {
+      var c1 = S.downs[di]; if (c1.side !== s.side || c1.saved || c1.rescuer != null || c1.lifeT < 5 || dist(c1, s) > 2.6) continue;
+      var danger = false; near(c1.x, c1.y, 1.6, function (o) { if (o.side !== s.side && o.state === 'ok') danger = true; });
+      if (danger) continue;
+      c1.rescuer = s.id; s.rescueId = c1.id; s.intent = 'rescue'; s.intentLabel = '倒れた' + c1.name + 'を後ろへ引きずる'; pop(s, '引きずって下げる', '#9cc0ff'); return;
+    }
+  }
   var hurt = s.w.torso >= 2 || s.w.head >= 2 || s.w.armR >= 2 || legW(s) >= 0.6 || s.disarmed;
   if (!u.free && s.type !== 'cav' && (hurt || s.withdrawn)) { it = 'withdraw'; lab = s.withdrawn ? '列の後ろで傷をこらえている' : s.disarmed ? '武器を落とした。列の後ろへ下がる' : '深手を負った。列の後ろへ下がる'; }
   else if (fall) {
@@ -650,8 +661,41 @@ function horseDown(d, a) {
   S.items.push({ x: d.x + Math.cos(d.face + 1.57) * 0.7, y: d.y + Math.sin(d.face + 1.57) * 0.7, a: d.face, kind: 'horse', look: look(d), t: S.t });
   d.state = 'fallen'; d.prev = 'ok'; d.fallT = between(2, 3.5); d.act = null; d.vx *= 0.3; d.vy *= 0.3;
   if (rnd() < 0.35) d.w.legL = Math.max(d.w.legL, 1);
-  d.fear = Math.min(1.6, d.fear + 0.2); S.tally.fall++;
+  d.fear = Math.min(1.6, d.fear + 0.2); S.tally.fall++; tell(d, '馬から投げ出された');
   log(a, d.name + 'の馬が倒れ、' + d.name + 'は投げ出された', 'bad'); pop(d, '馬が倒れた', '#ff7a5c');
+}
+
+/* --- 死に至るまで:一撃で終わることは少ない。倒れ、這い、仲間に引きずられ、やがて息絶えるか、とどめを刺される --- */
+var FLEE_LOC = { head: 0.12, torso: 0.36, arm: 0.14, leg: 0.38 }; // 逃げる者は背中と脚をやられる
+function tell(s, text) { (s.story = s.story || []).push(text); if (s.story.length > 4) s.story.shift(); }
+function epitaph(d, cause) {
+  var st = (d.story || []).filter(function (x, i, a) { return a.indexOf(x) === i; });
+  d.epitaph = d.name + '(' + d.age + '・' + (d.vet ? '古参' : '新兵') + (d.home ? '・' + d.home : '') + ')は、' + (st.length ? st.join('、') + '、' : '') + cause;
+  if (!big()) feed(d.epitaph, 'bad');
+  else if (st.length >= 2 && S.t - (S.lastEpi || -99) > 4) { S.lastEpi = S.t; feed(d.epitaph, 'bad'); }
+}
+function stepDown(s) {
+  s.lifeT -= DT; s.vx = 0; s.vy = 0; s.act = null;
+  if (s.lifeT <= 0) { s.state = 'dead'; s.rescuer = null; pop(s, '息絶えた', '#b8b2a6'); epitaph(s, 'そのまま息絶えた'); return; }
+  var r = s.rescuer != null ? soldiers[s.rescuer] : null;
+  if (r && r.state === 'ok' && r.rescueId === s.id && dist(r, s) < 3) {
+    // 仲間に両脇を抱えられ、引きずられて下がる
+    var vl = Math.hypot(r.vx, r.vy);
+    if (vl > 0.1) { var bx = r.x - r.vx / vl * 0.9, by = r.y - r.vy / vl * 0.9; s.x += (bx - s.x) * 0.25; s.y += (by - s.y) * 0.25; s.face = Math.atan2(r.vy, r.vx) + Math.PI; }
+    return;
+  } else if (r) s.rescuer = null;
+  if (s.saved || !s.crawls || s.lifeT < 6) return;
+  if (S.t >= (s.crawlAt || 0)) {
+    s.crawlAt = S.t + 0.6;
+    var vx = 0, vy = 0, n = 0;
+    S.near.forEach(function (o) { var d = dist(o, s); if (o.side !== s.side && d < 7) { vx += (s.x - o.x) / (d + 0.5); vy += (s.y - o.y) / (d + 0.5); n++; } });
+    if (!n) { var home = s.side === 'blue' ? Math.PI / 2 : -Math.PI / 2; vx = Math.cos(home); vy = Math.sin(home); }
+    s.crawlA = Math.atan2(vy, vx);
+    if (!s.crawled) { s.crawled = true; tell(s, '這って逃れようとした'); }
+  }
+  var sp = (0.07 + 0.1 * s.str) * (1 - 0.5 * legW(s)) * Math.min(1, s.lifeT / 20);
+  s.x += Math.cos(s.crawlA) * sp * DT; s.y += Math.sin(s.crawlA) * sp * DT; s.face = s.crawlA;
+  if (S.river && s.x < S.river + 0.4) s.x = S.river + 0.4;
 }
 
 function stepSoldiers() {
@@ -660,7 +704,9 @@ function stepSoldiers() {
   soldiers.forEach(function (s) { s.thr = s.thrNext; s.thrNext = 0; });
   soldiers.forEach(function (s) { if (s.act === 'wind' && s.target != null) soldiers[s.target].thrNext++; });
   for (var i = 0; i < soldiers.length; i++) {
-    var s = soldiers[i]; if (!alive(s)) continue;
+    var s = soldiers[i];
+    if (s.state === 'down') { S.near = []; if (s.crawls && !s.saved && S.t >= (s.crawlAt || 0)) near(s.x, s.y, 7, function (o) { if (o.side !== s.side && o.state === 'ok') S.near.push(o); }); stepDown(s); continue; }
+    if (!alive(s)) continue;
     var u = units[s.unit], T = s.type === 'cav' && !s.mounted ? TYPES.dis : TYPES[s.type], off = u.leader != null ? soldiers[u.leader] : null;
     var e = null, ed = 1e9, allies = 0, foes = 0, fleeing = 0;
     if (S.t >= (s.scanAt || 0) || (s.cE && (!alive(s.cE) || (s.cE.state !== 'ok' && s.cEd < 4)))) {
@@ -687,6 +733,10 @@ function stepSoldiers() {
       continue;
     }
     if (s.state === 'flee') {
+      if (e && e.state === 'ok' && ed < 2.2 && !s.mounted && S.t >= (s.standCheck || 0)) { // 追いつかれた:振り向いて構えることがある
+        s.standCheck = S.t + 0.7;
+        if (rnd() < (e.mounted ? 0.03 : 0.04 + 0.16 * s.courage) * (s.stam < 0.35 ? 2 : 1)) { s.state = 'ok'; s.lastStand = S.t; s.fear = Math.max(0, s.courage + 0.3 * s.disc - 0.08); s.hot = (s.hot || 0) + 0.6; s.face = Math.atan2(e.y - s.y, e.x - s.x); tell(s, '追いつかれて振り向いた'); pop(s, '振り向いて構えた', '#ffd06b'); continue; }
+      }
       if (s.fleeA == null || S.t >= (s.thinkAt || 0)) thinkFlee(s);
       var vx = Math.cos(s.fleeA), vy = Math.sin(s.fleeA), l = 1;
       sp = T.run * (1 - 0.45 * s.fat) * (1 - 0.7 * legW(s));
@@ -731,13 +781,18 @@ function stepSoldiers() {
       if (slot) {
         if (s.intent === 'withdraw') { var rp = slotPos(u, { sf: s.sf, sr: -halfD(u) - 1.3 }); goal = rp; tx = rp.x; ty = rp.y; s.settled = false; if (Math.hypot(rp.x - s.x, rp.y - s.y) < 1.2) s.withdrawn = true; }
         else if (s.intent === 'cover' && s.coverPos) { tx = s.coverPos.x; ty = s.coverPos.y; }
+        else if (s.intent === 'rescue' && s.rescueId != null) {
+          var rp2 = slotPos(u, { sf: s.sf, sr: -halfD(u) - 1.8 }), cc = soldiers[s.rescueId];
+          if (dist(cc, s) > 1.4) { tx = cc.x; ty = cc.y; } else { tx = rp2.x; ty = rp2.y; } s.settled = false;
+          if (Math.hypot(rp2.x - s.x, rp2.y - s.y) < 1.3 && dist(cc, s) < 1.6) { cc.saved = true; cc.rescuer = null; s.rescueId = null; s.intent = 'hold'; tell(cc, '仲間に引きずられて列の後ろへ下がった'); pop(cc, '助け出された', '#9cc0ff'); }
+        }
         else if (s.intent === 'regroup' && goal) { tx = goal.x; ty = goal.y; s.settled = false; }
         if (guard != null) { wantFace = guard; if (!s.intentLabel) s.intentLabel = '騎兵に備えて向き直った'; }
         else if (s.dangerA != null && e && ed < 10) wantFace = s.dangerA; // いちばん危ない方を向く(打ちかかってくる者・騎兵ほど重く見る)
       }
       var reach = T.reach;
       var easing = !u.free && s.ph === 'ease', pf = null;
-      if (s.mounted && (s.myOrder === 'pursue' || ((s.myOrder === 'wait' || s.myOrder === 'rally' || s.myOrder === 'shadow' || s.myOrder === 'post') && S.scene === 'cannae'))) { var pd = s.myOrder === 'pursue' ? 16 : s.myOrder === 'post' ? 14 : 7; /* 騎兵はすぐそばを逃げる敵を見逃さない */ near(s.x, s.y, 16, function (o) { if (o.side !== s.side && o.state === 'flee') { var d = dist(s, o); if (d < pd) { var lone = true; if (s.myOrder !== 'pursue') near(o.x, o.y, 4, function (q) { if (q.side === o.side && q.state === 'ok') lone = false; }); if (lone) { pd = d; pf = o; } } } }); } // 群れを離れた逃亡兵だけを追う(密集の中へは入らない)
+      if (s.mounted && (s.myOrder === 'pursue' || ((s.myOrder === 'wait' || s.myOrder === 'rally' || s.myOrder === 'shadow' || s.myOrder === 'post') && S.scene === 'cannae'))) { var pd = s.myOrder === 'pursue' ? 16 : s.myOrder === 'post' ? 14 : 7; /* 騎兵はすぐそばを逃げる敵を見逃さない */ near(s.x, s.y, 16, function (o) { if (o.side !== s.side && o.state === 'flee') { var d = dist(s, o); if (d < pd) { var lone = true; if (s.myOrder !== 'pursue') near(o.x, o.y, 4, function (q) { if (q.side === o.side && q.state === 'ok' && S.t - (q.lastStand || -99) > 8) lone = false; }); if (lone) { pd = d; pf = o; } } } }); } // 群れを離れた逃亡兵だけを追う(密集の中へは入らない)
       if (pf) { tx = pf.x; ty = pf.y; sp = T.run * 0.75; wantFace = Math.atan2(pf.y - s.y, pf.x - s.x); s.engaged = dist(s, pf) < reach; }
       else if (s.intent === 'withdraw' && e && ed < reach + 0.35) { s.engaged = true; wantFace = Math.atan2(e.y - s.y, e.x - s.x); sp = T.walk * 0.8; }
       else if (false && easing && e && ed < reach + 3) {
@@ -791,7 +846,7 @@ function stepSoldiers() {
       if (!e || ed > 15) df -= 0.04 * DT;
       if (u.plan === 'yield' && u.back < 9 && df > 0) df *= 0.5; // 下がるのは計画のうち(ハンニバルが中央にいる)。押されても負けとは感じにくい
       s.fear = clamp(s.fear + df, 0, 1.6);
-      if (s.state === 'ok' && s.fear > s.courage + 0.3 * s.disc + (s.brave || 0) + (off && off.state === 'ok' && off !== s ? 0.08 : 0)) flee(s); // 名のある指揮官は簡単には逃げない
+      if (s.state === 'ok' && S.t - (s.lastStand || -99) > 5 && s.fear > s.courage + 0.3 * s.disc + (s.brave || 0) + (off && off.state === 'ok' && off !== s ? 0.08 : 0)) flee(s); // 名のある指揮官は簡単には逃げない
       // 息(すぐ戻る)と疲れ(ゆっくり溜まる)
       // 敵と向き合って盾を構え、受け、押されているだけでも息は減っていく。離れれば戻る
       if (s.engaged && !u.free) s.stam = Math.max(0, s.stam - (0.011 + 0.012 * s.fat) * (1.25 - 0.5 * s.str) * (0.35 + (s.heat == null ? 0.5 : s.heat)) * DT);
@@ -800,6 +855,7 @@ function stepSoldiers() {
       s.fat = clamp(s.fat + (s.engaged ? 0.004 : sp > T.walk * 1.4 ? 0.002 : -0.003) * DT, 0, 1);
     }
     // 動く(押し合う)
+    if (s.intent === 'rescue' && s.rescueId != null && s.state === 'ok') sp = Math.min(sp, T.walk * 0.55); // 人ひとりを引きずるのは重い
     var dx2 = tx - s.x, dy2 = ty - s.y, dd = Math.sqrt(dx2 * dx2 + dy2 * dy2), want = Math.min(sp, dd * 2.5);
     if (s.act === 'stagger') want *= 0.2;
     var dvx = dd > 0.01 ? dx2 / dd * want : 0, dvy = dd > 0.01 ? dy2 / dd * want : 0, inert = s.mounted ? 0.92 : 0.8;
@@ -932,9 +988,10 @@ function startAttack(s, best, mv, open) {
 }
 function coupDeGrace(s) {
   // 届く所に倒れて動けない敵がいれば、とどめを刺す
-  if (!S.downs.length || rnd() > 0.6 * DT) return;
+  if (!S.downs.length || rnd() > 0.3 * DT) return; // 倒れた者に止めを刺す手間は、走る敵を追うより後回しになりがち
+  if (s.engaged && rnd() < 0.85) return; // 目の前の敵と戦っている最中は、倒れた者に構っていられない
   var reach = TYPES[s.type].reach, t = null;
-  for (var i = 0; i < S.downs.length; i++) { var o = S.downs[i]; if (o.side !== s.side && o.state === 'down' && dist(s, o) < reach + 0.3) { t = o; break; } }
+  for (var i = 0; i < S.downs.length; i++) { var o = S.downs[i]; if (o.side !== s.side && o.state === 'down' && !o.saved && dist(s, o) < reach + 0.3) { t = o; break; } }
   if (t) { s.act = 'wind'; s.move = s.type === 'spear' ? 'thrust' : 'cut'; s.target = t.id; s.actT = s.actTotal = 0.4; }
 }
 function canDefend(d, a) {
@@ -1021,7 +1078,7 @@ function release(a) {
   var q = (0.55 + 0.45 * a.skill) * (0.6 + 0.6 * a.str) * (1 - 0.5 * wv(a.w.armR)) * (1 - 0.3 * a.fat) * between(0.5, 1.5) * (M.dmg / 30) * exposure(d, a) * (close ? 0.6 : 1) * (over ? 0.55 : 1);
   if (a.mounted && d.mounted) q *= 0.6; // 騎兵どうしは動きながら斬り合うので、深く入りにくい
   if (d.mounted && d.horse && !a.mounted && rnd() < (a.type === 'spear' ? 0.45 : 0.25)) { a.stats.hit++; horseHit(d, a, q); return; } // 歩兵はまず馬を狙う
-  var loc = pickLoc(M.loc, leftSide), armor = loc === 'head' ? d.helm : loc === 'torso' ? d.armor : loc.charAt(0) === 'a' ? d.armor * 0.6 : d.armor * 0.45;
+  var loc = pickLoc(d.state === 'flee' ? FLEE_LOC : M.loc, leftSide), armor = loc === 'head' ? d.helm : loc === 'torso' ? d.armor : loc.charAt(0) === 'a' ? d.armor * 0.6 : d.armor * 0.45;
   a.stats.hit++;
   wound(d, a, loc, q - armor * 0.9, side, M.name);
 }
@@ -1044,6 +1101,7 @@ function wound(d, a, loc, v, side, how) {
   S.fx.push({ x: d.x, y: d.y, t: S.t }); vfx('blood', d, a, sev);
   d.fear = Math.min(1.6, d.fear + [0, 0.05, 0.15, 0.3][sev] * (units[d.unit].free ? 0.5 : 1) + (side === 'rear' ? 0.1 : 0)); // 一騎打ちで覚悟を決めた者は、傷くらいでは引かない
   S.tally[['', 'light', 'deep', 'crit'][sev]]++;
+  if (sev < 3) tell(d, LOC[loc] + 'に' + SEV[sev] + tag);
   if (sev === 1) { d.bal -= 0.2; if (loc === 'head') { d.act = 'stagger'; d.actT = 0.3; } }
   if (sev === 2) {
     if (loc === 'head') { d.act = 'stagger'; d.actT = 1.0; d.bal -= 0.45; d.bleed += 0.5; }
@@ -1053,7 +1111,7 @@ function wound(d, a, loc, v, side, how) {
     else { d.bal -= 0.5; }
   }
   if (sev === 3) {
-    if (loc === 'head' || loc === 'torso') { if (rnd() < 0.6) { kill(d, a, loc); log(a, how + ' → ' + d.name + 'の' + LOC[loc] + 'に致命の一撃' + tag, 'bad'); return; } down(d, a, loc, how); return; }
+    if (loc === 'head' || loc === 'torso') { if (rnd() < 0.22) { log(a, how + ' → ' + d.name + 'の' + LOC[loc] + 'に致命の一撃' + tag, 'bad'); kill(d, a, loc); return; } tell(d, LOC[loc] + 'に致命傷' + tag); down(d, a, loc, how); return; } // 即死は頭を割られる・心臓を突かれるときくらい
     if (loc.charAt(0) === 'l') { d.w[loc] = 3; d.bal = -1; d.bleed += 0.8; }
     else { d.bleed += 1.2; d.bal -= 0.6; if (loc === 'armL') d.shield = 0; else d.disarmed = true; }
   }
@@ -1064,11 +1122,14 @@ function wound(d, a, loc, v, side, how) {
 function checkFall(s, by) {
   if ((s.state === 'ok' || s.state === 'flee') && s.bal <= 0) {
     s.prev = s.state; s.state = 'fallen'; s.act = null; s.fallT = between(1.5, 3) * (1 + 2 * legW(s));
-    S.tally.fall++; vfx('dust', s, null, 1.2); pop(s, '倒れた', '#ffb36b'); log(null, s.name + 'が倒れた', 'bad');
+    S.tally.fall++; vfx('dust', s, null, 1.2); tell(s, '倒れた'); pop(s, '倒れた', '#ffb36b'); log(null, s.name + 'が倒れた', 'bad');
   }
 }
 function down(d, a, loc, how) {
-  d.state = 'down'; d.act = null; d.killedBy = a ? a.id : null;
+  d.state = 'down'; d.act = null; d.killedBy = a ? a.id : null; d.bleed = Math.max(d.bleed, 0.8);
+  // 動けなくなってから息絶えるまで:頭の致命傷は早く、胴はしばらくかかる。脚の傷なら多くは生き延びる
+  d.lifeT = loc === 'head' ? between(4, 40) : loc === 'torso' ? (rnd() < 0.2 ? 1e9 : between(15, 150)) : loc.charAt(0) === 'l' ? (rnd() < 0.7 ? 1e9 : between(60, 240)) : between(10, 90);
+  d.crawls = loc !== 'head' && rnd() < 0.65; if (!d.story || d.story[d.story.length - 1].indexOf('致命傷') < 0) tell(d, 'その場に崩れ落ちた');
   log(a, how + ' → ' + d.name + 'の' + LOC[loc] + 'に致命傷。倒れて動けない', 'bad'); pop(d, LOC[loc] + 'に致命傷', '#ff5a3c');
   near(d.x, d.y, 5, function (o) { if (o.side === d.side && o.state === 'ok') shock(o, 0.04 * (1 - 0.45 * o.courage)); });
 }
@@ -1089,7 +1150,9 @@ function chargeHit(r, d) {
   r.vx *= 0.45; r.vy *= 0.45;
 }
 function kill(d, a, loc, coup) {
-  d.state = 'dead'; d.act = null; d.killedBy = a ? a.id : null;
+  d.state = 'dead'; d.act = null; d.killedBy = a ? a.id : null; d.rescuer = null;
+  var an = a ? (a.name === d.name ? '敵方の' : '') + a.name : '';
+  epitaph(d, coup ? (a ? an + 'にとどめを刺された' : 'とどめを刺された') : (a ? an + 'の' + (loc ? LOC[loc] + 'への' : '') + '一撃で絶命した' : '絶命した'));
   if (a) {
     a.kills++;
     if (coup) log(a, 'とどめ → ' + d.name + 'は息絶えた', 'bad');
@@ -1111,7 +1174,7 @@ function shock(o, v) {
 }
 function flee(s) {
   if (s.state !== 'ok') return;
-  s.state = 'flee'; s.act = null; s.fleeA = null;
+  s.state = 'flee'; s.act = null; s.fleeA = null; tell(s, '背を向けて逃げた');
   near(s.x, s.y, 4, function (o) { if (o.side === s.side && o.state === 'ok' && o !== s) shock(o, 0.025 * (1 - 0.4 * o.courage)); });
   if (!big()) feed(s.name + 'は背を向けて逃げ出した', 'bad');
   else if (s.officer) feed('隊長の' + s.name + 'が逃げ出した!', 'bad');
@@ -1280,7 +1343,7 @@ function vis(o, dtv, al) {
     v.gait += moved / (o.mounted ? 1.5 : 0.62) * Math.PI;
     v.walk += moved;
     if (v.walk > (o.mounted ? 0.7 : 0.6) * (0.6 + Math.random() * 0.8) && alive(o)) { v.walk = 0; stain(x + (Math.random() - 0.5) * 0.4, y + (Math.random() - 0.5) * 0.4, o.mounted ? 0.32 : 0.2, o.mounted ? 'rgba(78,60,38,0.07)' : 'rgba(84,66,42,0.045)', 1); }
-    if (o.bleed > 0 && alive(o) && Math.random() < dtv * o.bleed * 2) stain(x + (Math.random() - 0.5) * 0.3, y + (Math.random() - 0.5) * 0.3, 0.05, 'rgba(110,14,10,0.55)', 1);
+    if (o.bleed > 0 && (alive(o) || o.state === 'down') && Math.random() < dtv * o.bleed * 2) stain(x + (Math.random() - 0.5) * 0.3, y + (Math.random() - 0.5) * 0.3, 0.05, 'rgba(110,14,10,0.55)', 1);
   }
   // 向き:なめらかに回る
   var tf = o.face;
@@ -1304,7 +1367,7 @@ function vis(o, dtv, al) {
   if (o.disarmed && v.armed) { v.armed = false; var a1 = o.face + 0.9 + Math.random(); drop(o, wkind(o), x + Math.cos(a1) * 0.9, y + Math.sin(a1) * 0.9); }
   if (o.shield <= 0 && v.hadShield) { v.hadShield = false; var a2 = o.face - 0.9 - Math.random(); drop(o, 'shield', x + Math.cos(a2) * 0.8, y + Math.sin(a2) * 0.8); }
   var down = o.state === 'fallen' || o.state === 'dead' || o.state === 'down';
-  if (dtv > 0) v.fallK += ((down ? 1 : 0) - v.fallK) * (1 - Math.exp(-(down ? 8 : 3.5) * dtv));
+  if (dtv > 0) v.fallK += ((down ? 1 : 0) - v.fallK) * (1 - Math.exp(-(down ? 3.2 : 3.5) * dtv)); // 膝から崩れて、ゆっくり倒れる
   if (!down && o.state !== 'gone') {
     var p = poseOf(o, v, L), e = dtv > 0 ? 1 - Math.exp(-p.rate * dtv) : 0;
     v.hx += (p.hx - v.hx) * e; v.hy += (p.hy - v.hy) * e; v.wa += (p.wa - v.wa) * e; v.sp += (p.sp - v.sp) * e; v.lean += (p.lean - v.lean) * e;
@@ -1443,7 +1506,7 @@ function drawHorse(o, v, L, lod) {
 }
 function drawLying(o, v, L, lod, k, hl) {
   g.scale(0.35 + 0.65 * k, 1);
-  var dead = o.state === 'dead', tw = o.state === 'down' ? Math.sin(tNow * 2.3 + o.id) * 0.05 : 0, col = bodyColor(o, L);
+  var dead = o.state === 'dead', tw = o.state === 'down' ? (o.lifeT > 6 ? 0.16 * Math.max(0, Math.sin(tNow * 1.3 + o.id)) + Math.sin(tNow * 5 + o.id) * 0.02 : Math.sin(tNow * 2.3 + o.id) * 0.015) : 0, col = bodyColor(o, L);
   if (o.mounted) {
     g.save(); g.translate(0, 0.75);
     g.fillStyle = L.horseD; g.strokeStyle = L.horseD; g.lineWidth = 0.09; g.lineCap = 'round';
@@ -1639,7 +1702,13 @@ function pct(v) { return Math.round(clamp(v, 0, 1) * 100) + '%'; }
 function row(name, v, color, val, mark) { return '<span>' + name + '</span><div class="bar"><i style="width:' + pct(v) + ';background:' + color + '"></i>' + (mark != null ? '<u style="left:' + pct(mark) + '"></u>' : '') + '</div><b>' + val + '</b>'; }
 function stateOf(s) {
   if (s.state === 'dead') return ['戦死', 'dead'];
-  if (s.state === 'down') return ['倒れて動けない', 'bad'];
+  if (s.state === 'down') {
+    if (s.rescuer != null) return ['仲間に引きずられている', 'bad'];
+    if (s.saved) return ['列の後ろで手当てを待つ', ''];
+    if (s.lifeT < 8) return ['虫の息', 'dead'];
+    if (s.crawls) return ['這って逃れようとしている', 'bad'];
+    return ['倒れて動けない', 'bad'];
+  }
   if (s.state === 'gone') return ['逃げ去った', ''];
   if (s.state === 'fallen') return ['倒れている', 'bad'];
   if (s.state === 'flee') return ['逃げている', 'bad'];
@@ -1683,7 +1752,7 @@ function renderCard() {
       row('力', s.str, '#7d6a4a', Math.round(s.str * 100), null) +
       row('勇気', s.courage, '#8a6bb3', Math.round(s.courage * 100), null) +
       row('鎧/兜', (s.armor + s.helm) / 2, '#8a8a80', Math.round(s.armor * 100) + '/' + Math.round(s.helm * 100), null) +
-    '</div><div class="tags">' + (wl.length ? wl.join('') : '<span>無傷</span>') + (s.bleed > 0 && alive(s) ? '<span class="w">出血</span>' : '') + '</div></div></div>' +
+    '</div><div class="tags">' + (wl.length ? wl.join('') : '<span>無傷</span>') + (s.bleed > 0 && alive(s) ? '<span class="w">出血</span>' : '') + '</div>' + (s.epitaph ? '<div class="epi">' + s.epitaph + '</div>' : '') + '</div></div>' +
     '<div class="tally"><div><b>' + s.stats.att + '</b>打ち込み</div><div><b>' + s.stats.hit + '</b>当てた</div><div><b>' + s.stats.def + '</b>防いだ</div><div><b>' + s.stats.took + '</b>受けた傷</div></div>';
   el.classList.add('open');
   drawBody(document.getElementById('body').getContext('2d'), s);
