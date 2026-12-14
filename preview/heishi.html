@@ -634,7 +634,7 @@ function think(s, u) {
   s.hot = (s.hot || 0) * 0.9;
   // 斬り込み:血の気が多く、息に余裕があり、怯えていない者が雄叫びを上げて踏み込む。熱は隣へ伝わり、波になって広がる
   if (s.rk <= 1 && s.stam > 0.6 && fearRatio(s) < 0.5 && (s.engaged || (s.dangerA != null && nThr)) && rnd() < 0.006 * (0.3 + s.aggr) * (s === L ? 4 : 1)) {
-    s.hot += 0.7; pop(s, '斬り込んだ', '#ffb36b');
+    s.hot += 0.7; s.surgeAt = S.t; pop(s, '斬り込んだ', '#ffb36b');
     if (big() && S.t - (S.lastSurge || -99) > 8) { S.lastSurge = S.t; feed(sideName(s.side) + 'の' + s.name + (s.vet ? '(古参)' : '') + 'が雄叫びを上げて斬り込んだ。まわりも続く', 'hit'); }
   }
   var tg = 0.22 + 0.4 * s.aggr + 0.15 * s.courage - 0.75 * fearRatio(s) - 0.55 * (1 - s.stam) + (s.ph === 'ease' ? -0.4 : 0.08) + s.hot + (rnd() - 0.5) * 0.12;
@@ -705,7 +705,7 @@ function stepDown(s) {
   if (r && r.state === 'ok' && r.rescueId === s.id && dist(r, s) < 3) {
     // 仲間に両脇を抱えられ、引きずられて下がる
     var vl = Math.hypot(r.vx, r.vy);
-    if (vl > 0.1) { var bx = r.x - r.vx / vl * 0.9, by = r.y - r.vy / vl * 0.9; s.x += (bx - s.x) * 0.25; s.y += (by - s.y) * 0.25; s.face = Math.atan2(r.vy, r.vx) + Math.PI; }
+    if (vl > 0.1) { var bx = r.x - r.vx / vl * 1.15, by = r.y - r.vy / vl * 1.15; s.x += (bx - s.x) * 0.25; s.y += (by - s.y) * 0.25; s.face = Math.atan2(r.vy, r.vx) + Math.PI; }
     return;
   } else if (r) s.rescuer = null;
   if (s.saved || !s.crawls || s.lifeT < 6) return;
@@ -1150,7 +1150,7 @@ function checkFall(s, by) {
   }
 }
 function down(d, a, loc, how) {
-  d.state = 'down'; d.act = null; d.killedBy = a ? a.id : null; d.bleed = Math.max(d.bleed, 0.8);
+  d.state = 'down'; d.downLoc = loc; d.act = null; d.killedBy = a ? a.id : null; d.bleed = Math.max(d.bleed, 0.8);
   // 動けなくなってから息絶えるまで:頭の致命傷は早く、胴はしばらくかかる。脚の傷なら多くは生き延びる
   d.lifeT = loc === 'head' ? between(4, 40) : loc === 'torso' ? (rnd() < 0.2 ? 1e9 : between(15, 150)) : loc.charAt(0) === 'l' ? (rnd() < 0.7 ? 1e9 : between(60, 240)) : between(10, 90);
   d.crawls = loc !== 'head' && rnd() < 0.65; if (!d.story || d.story[d.story.length - 1].indexOf('致命傷') < 0) tell(d, 'その場に崩れ落ちた');
@@ -1533,7 +1533,7 @@ function poseOf(o, v, L) {
   var thrusty = K === 'spear' || o.move === 'thrust' || o.move === 'stab' || o.move === 'high' || o.move === 'low';
   var calm = !o.engaged && o.act == null;
   if (calm) { p.hx += Math.sin(tNow * 1.7 + L.ph) * 0.015; p.wa += Math.sin(tNow * 1.1 + L.ph) * 0.04; }
-  if (o.state === 'flee') { p.sp = -1; p.wa = 1.0; p.hx = 0.02; p.hy = 0.27; p.lean = 0.08; p.rate = 6; return p; }
+  if (o.state === 'flee') { var pm = v ? Math.sin(v.gait) : 0; p.sp = -1; p.wa = 1.0 + pm * 0.3; p.hx = 0.04 + 0.13 * pm; p.hy = 0.27; p.lean = 0.12; p.rate = 12; return p; } // 前のめりに腕を振って走る
   if (o.act === 'wind') {
     var k = clamp(1 - o.actT / Math.max(0.01, o.actTotal), 0, 1); p.rate = 11;
     if (o.move === 'bash') { p.sp = 0.25; p.lean = -0.07 * k; }
@@ -1556,6 +1556,8 @@ function poseOf(o, v, L) {
   else if (o.bal < 0.4 && o.state === 'ok') p.lean += Math.sin(tNow * 9 + o.id) * 0.05 - 0.04;
   if (o.flash > 0) { p.lean -= 0.12; p.rate = Math.max(p.rate, 30); }
   if (o.type === 'spear' && o.rk >= 2 && !o.engaged && o.state === 'ok') p.raise = 1;
+  if (o.state === 'ok' && o.engaged && o.rk === 0 && o.act == null && !(o.defUntil > S.t)) { p.brace = 1; p.lean += 0.05; } // 最前列は腰を入れて踏ん張る
+  if (o.state === 'ok' && !o.engaged && o.act == null && fearRatio(o) > 0.8) { p.wa = G.wa + 0.9; p.sp = 0.1; p.lean = -0.06 + Math.sin(tNow * 29 + o.id) * 0.01; p.hx = 0.1; p.hy = 0.27; } // 足がすくみ、武器の先が下がる
   return p;
 }
 
@@ -1569,6 +1571,7 @@ function vis(o, dtv, al) {
   var moved = Math.hypot(x - v.x, y - v.y);
   if (moved > 3) moved = 0; // 場面の入れ替え
   v.x = x; v.y = y;
+  var post = o.mounted ? 'stand' : postureOf(o, v); if (post !== v.post) { v.post = post; v.postT = S.t; }
   if (dtv > 0) {
     var spd = moved / dtv, ref = o.mounted ? 3 : 1.1;
     v.mv += (clamp(spd / ref, 0, 1.4) - v.mv) * (1 - Math.exp(-8 * dtv));
@@ -1580,6 +1583,7 @@ function vis(o, dtv, al) {
   // 向き:なめらかに回る
   var tf = o.face;
   if (o.pf != null) tf = o.pf + angDiff(o.pf, o.face) * al;
+  if (post === 'drag') { var cz = soldiers[o.rescueId]; tf = Math.atan2(cz.y - y, cz.x - x); } // 引きずる相手のほうを向く
   v.f += angDiff(v.f, tf) * (dtv > 0 ? 1 - Math.exp(-(o.state === 'flee' ? 9 : 13) * dtv) : 0);
   // 状態の変わり目:倒れる向き、落とした武器と盾
   if (o.state !== v.st) {
@@ -1598,15 +1602,149 @@ function vis(o, dtv, al) {
   }
   if (o.disarmed && v.armed) { v.armed = false; var a1 = o.face + 0.9 + Math.random(); drop(o, wkind(o), x + Math.cos(a1) * 0.9, y + Math.sin(a1) * 0.9); }
   if (o.shield <= 0 && v.hadShield) { v.hadShield = false; var a2 = o.face - 0.9 - Math.random(); drop(o, 'shield', x + Math.cos(a2) * 0.8, y + Math.sin(a2) * 0.8); }
-  var down = o.state === 'fallen' || o.state === 'dead' || o.state === 'down';
+  if (o.state === 'down' && o.rescuer != null && dtv > 0) { var rz = soldiers[o.rescuer]; v.fallDir += angDiff(v.fallDir, Math.atan2(rz.y - y, rz.x - x)) * (1 - Math.exp(-3 * dtv)); } // 引きずられて、頭が仲間のほうを向く
+  var down = (o.state === 'fallen' || o.state === 'dead' || o.state === 'down') && (o.mounted || post === 'lie');
   if (dtv > 0) v.fallK += ((down ? 1 : 0) - v.fallK) * (1 - Math.exp(-(down ? 3.2 : 3.5) * dtv)); // 膝から崩れて、ゆっくり倒れる
   if (!down && o.state !== 'gone') {
     var p = poseOf(o, v, L), e = dtv > 0 ? 1 - Math.exp(-p.rate * dtv) : 0;
     v.hx += (p.hx - v.hx) * e; v.hy += (p.hy - v.hy) * e; v.wa += (p.wa - v.wa) * e; v.sp += (p.sp - v.sp) * e; v.lean += (p.lean - v.lean) * e;
     v.raise += ((p.raise || 0) - v.raise) * (dtv > 0 ? 1 - Math.exp(-3 * dtv) : 0);
+    v.brace = (v.brace || 0) + ((p.brace || 0) - (v.brace || 0)) * (dtv > 0 ? 1 - Math.exp(-4 * dtv) : 0);
   }
+  if (!o.mounted && !down && o.state !== 'gone') { if (v.wasLying) v.K = null; figUpdate(o, v, L, post, dtv); } // 横たわった姿から起きる・座るときは、その姿勢から始める
+  v.wasLying = down;
   return v;
 }
+/* --- 姿勢:立つ・踏ん張る・膝をつく・前かがみで息をつく・盾の陰にうずくまる・傷を押さえる・座り込む・四つん這いで起き上がる・這う・仲間を引きずる・雄叫び
+   体を「腰・胸・頭・膝・足・両手」の点で持ち、姿勢が変わるときは点がなめらかに動く。h は背の高さ(影の長さ) --- */
+var FIGK = ['hipx', 'hipy', 'chx', 'chy', 'hdx', 'hdy', 'kLx', 'kLy', 'fLx', 'fLy', 'kRx', 'kRy', 'fRx', 'fRy', 'hSx', 'hSy', 'hWx', 'hWy', 'wf', 'sx', 'sy', 'sfl', 'sbk', 'h'];
+function postureOf(o, v) {
+  if (S.forcePost && S.forcePost[o.id]) return S.forcePost[o.id]; // 見本の確認用
+  if (o.mounted) return 'stand';
+  var st = o.state;
+  if (st === 'dead') return 'lie';
+  if (st === 'down') {
+    if (o.rescuer != null || S.t - (v.deadT || S.t) < 1.8) return 'lie';
+    if (o.saved) return 'sit';
+    if (o.crawled) return 'crawl';
+    if (o.downLoc && o.downLoc.charAt(0) === 'l') return 'sit';
+    return 'lie';
+  }
+  if (st === 'fallen') return o.fallT < 0.9 ? 'allfours' : 'lie';
+  if (st !== 'ok') return 'stand';
+  if (o.rescueId != null && o.intent === 'rescue') { var c = soldiers[o.rescueId]; if (c && c.state === 'down' && dist(c, o) < 1.8) return 'drag'; }
+  if (S.t - (o.surgeAt || -99) < 0.9) return 'roar';
+  var still = v.mv < 0.3, hurtLeg = legW(o) >= 0.6;
+  if (o.withdrawn || o.intent === 'withdraw') { if (!o.engaged && still) return hurtLeg ? 'kneel' : (o.w.torso >= 2 || o.w.armR >= 2 || o.w.armL >= 2) ? 'clutch' : 'stand'; }
+  if (o.engaged || o.act) return hurtLeg && still ? 'kneel' : 'stand';
+  if (fearRatio(o) > 0.85 && o.shield > 0 && v.hadShield && o.dangerA != null) return 'cower';
+  if (still && o.stam < (v.post === 'kneelT' ? 0.25 : 0.12)) return 'kneelT';
+  if (still && o.stam < (v.post === 'winded' || v.post === 'kneelT' ? 0.42 : 0.3)) return 'winded';
+  return 'stand';
+}
+function figTarget(o, v, L, post) {
+  var T = {}, lean = v.lean, mv = Math.min(1, v.mv), gs = Math.sin(v.gait) * 0.19 * mv, stance = (1 - mv) * 0.12, br = v.brace || 0;
+  // 立っているとき(これまでの構え)
+  T.hipx = 0; T.hipy = 0; T.chx = lean; T.chy = 0; T.hdx = lean * 0.7 + 0.03; T.hdy = 0;
+  T.fLx = gs + stance + 0.07 * br; T.fLy = -0.1 - 0.03 * br; T.fRx = -gs - stance * 0.8 - 0.16 * br; T.fRy = 0.1 + 0.03 * br;
+  T.kLx = T.fLx * 0.5; T.kLy = -0.1; T.kRx = T.fRx * 0.5; T.kRy = 0.1;
+  var sh = o.shield > 0 ? shieldAt(v, L) : { x: 0.25 + lean, y: -0.26, a: 0 };
+  T.hSx = sh.x - 0.06; T.hSy = sh.y + 0.04; T.hWx = v.hx; T.hWy = v.hy; T.wa = v.wa; T.wf = wkind(o) === 'spear' ? 1 - 0.62 * v.raise : 1;
+  T.sx = sh.x; T.sy = sh.y; T.sa = sh.a; T.sfl = 0; T.sbk = v.sp < -0.4 ? 1 : 0; T.h = 1;
+  var t = tNow + o.id, b = Math.sin(t * 5.5) * 0.015, sp = wkind(o) === 'spear';
+  if (post === 'kneel' || post === 'kneelT') { // 片膝をつく(前の脚は立て、後ろの膝を地面に)
+    T.hipx = -0.06; T.chx -= 0.04; T.hdx -= 0.04; T.kLx = 0.27; T.kLy = -0.12; T.fLx = 0.3; T.fLy = -0.15; T.kRx = -0.03; T.kRy = 0.12; T.fRx = -0.42; T.fRy = 0.15; T.h = 0.62;
+    if (post === 'kneelT') { T.chx = 0.06 + b; T.hdx = 0.12 + b; T.hWx = 0.26; T.hWy = 0.17; T.wa = 0.1; T.wf = sp ? 0.06 : 0.3; T.hSx = 0.3; T.hSy = -0.14; T.sx = 0.36; T.sy = -0.16; T.sa = 0; T.sfl = 0.25; T.sbk = 0; }
+  } else if (post === 'winded') { // 膝に手をついて、肩で息をする
+    T.hipx = -0.14; T.chx = 0.22 + b; T.hdx = 0.42 + b * 1.6; T.fLx = 0.03; T.fLy = -0.17; T.fRx = 0.0; T.fRy = 0.17; T.kLx = 0.08; T.kLy = -0.15; T.kRx = 0.06; T.kRy = 0.15;
+    T.hSx = 0.14; T.hSy = -0.19; T.hWx = 0.14; T.hWy = 0.2; T.wa = sp ? 0.3 : 1.3; T.wf = sp ? 0.06 : 0.3; T.sx = 0.0; T.sy = -0.3; T.sa = 0.2; T.sbk = 0; T.h = 0.75;
+  } else if (post === 'cower') { // 盾を頭の上にかざして、しゃがみこむ
+    var tr = Math.sin(t * 31) * 0.012;
+    T.hipx = -0.16; T.chx = 0.12 + tr; T.hdx = 0.22 + tr; T.fLx = 0.12; T.fLy = -0.19; T.fRx = -0.2; T.fRy = 0.19; T.kLx = 0.22; T.kLy = -0.22; T.kRx = 0.02; T.kRy = 0.24;
+    T.hSx = 0.24; T.hSy = -0.06; T.sx = 0.18 + tr; T.sy = -0.02; T.sa = 0; T.sfl = 1; T.sbk = 0; T.hWx = 0.02; T.hWy = 0.26; T.wa = 0.9; T.wf = 0.55; T.h = 0.55;
+  } else if (post === 'clutch') { // 前かがみで傷を押さえる
+    T.hipx = -0.04; T.chx = 0.14 + b * 0.5; T.hdx = 0.26 + b * 0.5; T.fLx = 0.06; T.fLy = -0.12; T.fRx = -0.1; T.fRy = 0.12; T.kLx = 0.04; T.kRx = -0.04;
+    T.hWx = 0.12; T.hWy = -0.02; T.wa = 1.9; T.wf = 0.18; T.hSx = 0.0; T.hSy = -0.3; T.sx = 0.02; T.sy = -0.33; T.sa = -0.25; T.sbk = 0; T.h = 0.85;
+  } else if (post === 'sit') { // 座り込む(脚を前に投げ出し、片手を後ろについて、傷を押さえる)
+    T.hipx = -0.12; T.chx = -0.08; T.hdx = -0.04 + b; T.kLx = 0.22; T.kLy = -0.11; T.fLx = 0.55; T.fLy = -0.13; T.kRx = 0.2; T.kRy = 0.11; T.fRx = 0.36; T.fRy = 0.14;
+    T.hSx = -0.42; T.hSy = -0.22; T.hWx = 0.24; T.hWy = 0.1; T.h = 0.45;
+  } else if (post === 'allfours') { // 四つん這いから起き上がる
+    T.hipx = -0.24; T.chx = 0.24; T.hdx = 0.44; T.kLx = -0.24; T.kLy = -0.12; T.fLx = -0.62; T.fLy = -0.12; T.kRx = -0.24; T.kRy = 0.12; T.fRx = -0.62; T.fRy = 0.12;
+    T.hSx = 0.38; T.hSy = -0.21; T.hWx = 0.38; T.hWy = 0.21; T.wa = 0.35; T.wf = 1; T.sx = 0.26; T.sy = -0.38; T.sa = 0; T.sfl = 0.55; T.sbk = 0; T.h = 0.4;
+  } else if (post === 'crawl') { // うつ伏せで、腕で地面をかいて這う
+    var c = o.lifeT > 6 ? Math.sin(tNow * 2.4 + o.id) : 0;
+    T.hipx = -0.32; T.chx = 0.12; T.hdx = 0.42; T.kLx = -0.66; T.kLy = -0.1; T.fLx = -1.0; T.fLy = -0.13; T.kRx = -0.63; T.kRy = 0.1; T.fRx = -0.98; T.fRy = 0.15 + 0.03 * c;
+    T.hSx = 0.48 + 0.2 * c; T.hSy = -0.24; T.hWx = 0.48 - 0.2 * c; T.hWy = 0.24; T.h = 0.15;
+  } else if (post === 'drag') { // 仲間の両脇を抱え、腰を落として後ろ向きに引きずる
+    T.hipx = -0.08; T.chx = 0.17; T.hdx = 0.3; T.fLx = gs * 0.6 + 0.04; T.fLy = -0.17; T.fRx = -gs * 0.6 - 0.1; T.fRy = 0.17; T.kLx = 0.06; T.kLy = -0.17; T.kRx = -0.02; T.kRy = 0.17;
+    T.hSx = 0.42; T.hSy = -0.16; T.hWx = 0.42; T.hWy = 0.16; T.wa = Math.PI * 0.92; T.wf = 0.55; T.sx = -0.2; T.sy = 0.02; T.sa = Math.PI; T.sfl = 0; T.sbk = 1; T.h = 0.75;
+  } else if (post === 'roar') { // 武器を突き上げて雄叫び
+    T.hWx = 0.08; T.hWy = 0.25; T.wa = -0.3; T.wf = 0.28; T.hdx += 0.03; T.chx += 0.03;
+  }
+  return T;
+}
+function figUpdate(o, v, L, post, dtv) {
+  var T = figTarget(o, v, L, post), K = v.K;
+  if (!K || dtv <= 0 && !v.Kinit) { v.K = T; v.Kinit = true; return; }
+  if (dtv <= 0) return;
+  var settle = S.t - (v.postT || 0) > 0.5 && post === 'stand', e = 1 - Math.exp(-(settle ? 60 : 6) * dtv); // 姿勢を変えるときは、ゆっくり体が動く
+  for (var i = 0; i < FIGK.length; i++) { var k = FIGK[i]; K[k] += (T[k] - K[k]) * e; }
+  K.wa += angDiff(K.wa, T.wa) * e; K.sa += angDiff(K.sa, T.sa) * e;
+}
+function drawShieldK(K, SL, lod, flash) {
+  g.save(); g.translate(K.sx, K.sy); g.rotate(K.sa);
+  var rx = 0.1 + (SL.R * 0.95 - 0.1) * clamp(K.sfl, 0, 1);
+  if (K.sfl < 0.5) { g.fillStyle = '#4a3420'; ell(-0.03, 0, 0.1, SL.R); g.fill(); }
+  paintShield(rx, SL.R, SL, lod);
+  if (flash > 0) { g.fillStyle = 'rgba(255,255,255,' + clamp(flash * 3, 0, 0.8) + ')'; ell(0, 0, rx + 0.01, SL.R + 0.02); g.fill(); }
+  g.restore();
+}
+function drawFig(o, v, L, lod, hl) {
+  var K = v.K, col = bodyColor(o, L), hasS = o.shield > 0 && v.hadShield, hasW = v.armed && !o.disarmed;
+  var SL = S.col === 'side' ? L : (L.plain || (L.plain = Object.assign({}, L, { shield: '#7d705c', paint: '#9c8e76' })));
+  var tx = K.chx - K.hipx, ty = K.chy - K.hipy, tl = Math.hypot(tx, ty), ta = Math.atan2(ty, tx), nx = -Math.sin(ta), ny = Math.cos(ta);
+  var mx = (K.hipx + K.chx) / 2, my = (K.hipy + K.chy) / 2, rx = 0.15 + tl * 0.5;
+  if (lod > 1) { // 脚:腿と脛と足
+    g.strokeStyle = L.pants; g.lineCap = 'round'; g.lineJoin = 'round'; g.lineWidth = 0.11;
+    g.beginPath(); g.moveTo(K.hipx - nx * 0.09, K.hipy - ny * 0.09); g.lineTo(K.kLx, K.kLy); g.lineTo(K.fLx, K.fLy); g.stroke();
+    g.beginPath(); g.moveTo(K.hipx + nx * 0.09, K.hipy + ny * 0.09); g.lineTo(K.kRx, K.kRy); g.lineTo(K.fRx, K.fRy); g.stroke();
+    if (lod > 2 || K.h < 0.7) { g.fillStyle = '#2e2418'; ell(K.fLx, K.fLy, 0.065, 0.045); g.fill(); ell(K.fRx, K.fRy, 0.065, 0.045); g.fill(); }
+  }
+  if (hasS && K.sbk > 0.5) drawShieldK(K, SL, lod, 0);
+  var shLx = K.chx - nx * 0.19, shLy = K.chy - ny * 0.19, shRx = K.chx + nx * 0.19, shRy = K.chy + ny * 0.19;
+  if (lod > 1) { g.strokeStyle = L.dark; g.lineWidth = 0.085; g.lineCap = 'round'; line(shLx, shLy, K.hSx, K.hSy); }
+  // 胴:前かがみなら腰から肩まで長く見える
+  g.save(); g.translate(mx, my); g.rotate(ta);
+  if (L.mail) { g.fillStyle = '#8c9396'; ell(0, 0, rx + 0.005, 0.258); g.fill(); if (lod > 1) { g.fillStyle = 'rgba(255,255,255,0.18)'; ell(hl.x * 0.5, hl.y * 0.9, 0.08, 0.13); g.fill(); } g.fillStyle = col; ell(0.005, 0, rx - 0.015, 0.205); g.fill(); }
+  else { g.fillStyle = col; ell(0, 0, rx, 0.25); g.fill(); }
+  if (lod > 1) { if (lod > 2) { g.fillStyle = 'rgba(255,255,255,0.13)'; ell(hl.x * 0.6, hl.y * 1.2, 0.07, 0.11); g.fill(); } g.strokeStyle = 'rgba(0,0,0,0.38)'; g.lineWidth = 0.018; ell(0, 0, L.mail ? rx + 0.005 : rx, L.mail ? 0.258 : 0.25); g.stroke(); }
+  if (o.flash > 0) { g.fillStyle = 'rgba(255,70,40,' + clamp(o.flash * 3, 0, 0.7) + ')'; ell(0, 0, rx + 0.01, 0.26); g.fill(); }
+  if (o.state === 'down') { g.fillStyle = 'rgba(40,20,10,0.18)'; ell(0, 0, rx, 0.25); g.fill(); }
+  g.restore();
+  if (lod > 1) { g.strokeStyle = L.dark; g.lineWidth = 0.085; line(shRx, shRy, K.hWx, K.hWy); }
+  if (hasW) drawWeapon(o, { hx: K.hWx, hy: K.hWy, wa: K.wa, wf: K.wf }, L, lod, 0);
+  if (lod > 1) { g.fillStyle = (o.state === 'down' || v.post === 'clutch') && o.bleed > 0 ? '#a33a2a' : L.skin; ell(K.hWx, K.hWy, 0.045, 0.045); g.fill(); if (!hasS || K.sbk > 0.5) { g.fillStyle = L.skin; ell(K.hSx, K.hSy, 0.045, 0.045); g.fill(); } }
+  if (hasS && K.sbk <= 0.5 && K.sfl < 0.5) drawShieldK(K, SL, lod, o.shieldFlash);
+  g.save(); g.translate(0, K.hdy); drawHead(o, v, L, lod, hl, K.hdx); g.restore();
+  if (hasS && K.sbk <= 0.5 && K.sfl >= 0.5) drawShieldK(K, SL, lod, o.shieldFlash); // 頭の上にかざした盾
+  // 振りの軌跡・受け止めた火花
+  if (o.strikeFlash > 0 && lod > 1 && hasW) {
+    var al = clamp(o.strikeFlash / 0.12, 0, 1);
+    if (o.move === 'cut' || o.move === 'ride' || o.move === 'sweep') {
+      var a0 = o.move === 'sweep' ? 1.5 : 2.0, R1 = wkind(o) === 'cav' ? 1.0 : 0.88;
+      g.fillStyle = 'rgba(255,250,232,' + 0.32 * al + ')'; g.beginPath(); g.arc(K.hWx, K.hWy, R1, K.wa, a0); g.arc(K.hWx, K.hWy, 0.25, a0, K.wa, true); g.closePath(); g.fill();
+    } else if (o.move !== 'bash') {
+      var tip = wkind(o) === 'spear' ? 2.24 : 0.88; g.strokeStyle = 'rgba(255,250,232,' + 0.45 * al + ')'; g.lineWidth = 0.05;
+      line(K.hWx + Math.cos(K.wa) * (tip - 0.5), K.hWy + Math.sin(K.wa) * (tip - 0.5), K.hWx + Math.cos(K.wa) * (tip + 0.15), K.hWy + Math.sin(K.wa) * (tip + 0.15));
+    }
+  }
+  if (o.parryFlash > 0 && lod > 1) {
+    g.strokeStyle = 'rgba(255,240,190,' + clamp(o.parryFlash * 4, 0, 1) + ')'; g.lineWidth = 0.025;
+    var cx = K.hWx + Math.cos(K.wa) * 0.5, cy = K.hWy + Math.sin(K.wa) * 0.5;
+    for (var i = 0; i < 6; i++) { var a = i * 1.05 + tNow * 7; line(cx + Math.cos(a) * 0.06, cy + Math.sin(a) * 0.06, cx + Math.cos(a) * 0.2, cy + Math.sin(a) * 0.2); }
+  }
+}
+
 function drop(o, kind, x, y) { S.items.push({ x: x, y: y, a: Math.random() * 6.3, kind: kind, look: look(o), t: S.t }); }
 
 /* 盾:縁を傾けて持つので、上からは細い楕円に見える。地面に落ちた盾は丸く見える */
@@ -1639,7 +1777,7 @@ function drawShield(v, L, lod, flash) {
 }
 function drawWeapon(o, v, L, lod, raise) {
   var K = wkind(o);
-  g.save(); g.translate(v.hx, v.hy); g.rotate(v.wa);
+  g.save(); g.translate(v.hx, v.hy); g.rotate(v.wa); if (v.wf != null && v.wf < 0.999) g.scale(Math.max(0.12, v.wf), 1); // 立てた武器は上から見ると短い
   if (K === 'spear') {
     var f = 1 - 0.62 * raise; g.scale(f, 1);
     g.strokeStyle = '#86653f'; g.lineWidth = 0.036; line(-0.85, 0, 1.95, 0);
@@ -1751,8 +1889,10 @@ function drawLying(o, v, L, lod, k, hl) {
   line(-0.12, -0.08, -0.7, -0.15); line(-0.12, 0.08, -0.66, 0.16 + tw);
   if (lod > 1) { g.fillStyle = '#2e2418'; ell(-0.72, -0.15, 0.06, 0.06); g.fill(); ell(-0.68, 0.16 + tw, 0.06, 0.06); g.fill(); }
   g.strokeStyle = L.dark; g.lineWidth = 0.085;
-  line(0.24, -0.18, 0.16, -0.5); line(0.24, 0.18, 0.4 + tw, 0.45);
-  if (lod > 1) { g.fillStyle = L.skin; ell(0.16, -0.5, 0.045, 0.045); g.fill(); ell(0.4 + tw, 0.45, 0.045, 0.045); g.fill(); }
+  var dg = o.state === 'down' && o.rescuer != null; // 引きずられるときは、両腕を頭の上へ取られている
+  if (dg) { line(0.28, -0.16, 0.8, -0.17); line(0.28, 0.16, 0.8, 0.17); if (lod > 1) { g.fillStyle = L.skin; ell(0.8, -0.17, 0.045, 0.045); g.fill(); ell(0.8, 0.17, 0.045, 0.045); g.fill(); } }
+  else { line(0.24, -0.18, 0.16, -0.5); line(0.24, 0.18, 0.4 + tw, 0.45);
+  if (lod > 1) { g.fillStyle = L.skin; ell(0.16, -0.5, 0.045, 0.045); g.fill(); ell(0.4 + tw, 0.45, 0.045, 0.045); g.fill(); } }
   if (L.mail) { g.fillStyle = '#8c9396'; ell(0.06, 0, 0.29, 0.21); g.fill(); g.fillStyle = col; ell(0.04, 0, 0.25, 0.17); g.fill(); }
   else { g.fillStyle = col; ell(0.06, 0, 0.27, 0.2); g.fill(); }
   if (lod > 1) { g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 0.018; ell(0.06, 0, L.mail ? 0.29 : 0.27, L.mail ? 0.21 : 0.2); g.stroke(); }
@@ -1864,7 +2004,7 @@ function draw(dtv) {
     stand.concat(cav).forEach(function (o) {
       var v = o.v; at(sx(v.x + (o.mounted ? 0.35 : 0.15)), sy(v.y + (o.mounted ? 0.42 : 0.19)), v.f, s);
       if (o.mounted) { ell(0, 0, 1.0, 0.36); g.fill(); ell(1.2, 0, 0.5, 0.14); g.fill(); }
-      else { ell(v.lean, 0, 0.2, 0.3); g.fill(); }
+      else { var K = v.K; if (K) { at(sx(v.x + 0.15 * K.h), sy(v.y + 0.19 * K.h), v.f, s); ell((K.hipx + K.chx) / 2, 0, 0.2 + Math.hypot(K.chx - K.hipx, K.chy - K.hipy) * 0.5, 0.3); } else ell(v.lean, 0, 0.2, 0.3); g.fill(); }
       if (o.type === 'spear' && v.armed && !o.disarmed) { g.lineWidth = Math.max(0.03, lw(1)); g.save(); g.translate(v.hx + 0.25 * v.raise, v.hy + 0.35 * v.raise); g.rotate(v.wa); line(-0.85, 0, 2.2 - 0.3 * v.raise, 0); g.restore(); }
     });
   }
@@ -1877,7 +2017,7 @@ function draw(dtv) {
   stand.forEach(function (o) {
     var v = o.v, L = look(o); at(sx(v.x), sy(v.y), v.f, s);
     if (lod === 0) { g.fillStyle = bodyColor(o, L); ell(0, 0, 0.17, 0.26); g.fill(); if (o.type === 'spear' && !o.disarmed && v.raise < 0.5) { g.strokeStyle = 'rgba(60,45,25,0.55)'; g.lineWidth = lw(0.8); line(0, 0.2, 2.2, 0.2); } return; }
-    drawMan(o, v, L, lod, hlv(v.f), false);
+    if (o.v.K) drawFig(o, v, L, lod, hlv(v.f)); else drawMan(o, v, L, lod, hlv(v.f), false);
   });
   cav.forEach(function (o) {
     var v = o.v, L = look(o); at(sx(v.x), sy(v.y), v.f, s);
@@ -2047,12 +2187,12 @@ function frame(now) {
   if (S.last == null) S.last = now;
   var dt = Math.min(100, now - S.last); S.last = now;
   if (S.run) { S.acc += dt / 1000 * S.sp; var n = 0, t0 = performance.now(); while (S.acc >= DT && n < 120) { step(); S.acc -= DT; n++; if (performance.now() - t0 > 22) { S.acc = Math.min(S.acc, DT); break; } } } // 重いときは時間の進みを落とす
-  draw(S.run ? Math.min(0.1, dt / 1000 * S.sp) : 0);
+  draw(S.run ? Math.min(0.1, dt / 1000 * S.sp) : S.freeze ? 0.03 : 0);
   if (now - lastUi > 200) { lastUi = now; if (AI.on) aiPanel(); var m = Math.floor(S.t / 60), sec = Math.floor(S.t % 60); document.getElementById('clock').textContent = m + ':' + (sec < 10 ? '0' : '') + sec; counts(); if (S.sel != null) renderCard(); }
   requestAnimationFrame(frame);
 }
 resize(); setup(Math.floor(Math.random() * 1e6) + 1);
-window.__sim = { S: S, soldiers: function () { return soldiers; }, units: function () { return units; }, step: step, setup: setup, startCav: startCav, AI: AI, aiReport: aiReport, aiSystem: aiSystem, aiSchema: aiSchema, scene: function (k) { S.scene = k; } };
+window.__sim = { S: S, soldiers: function () { return soldiers; }, units: function () { return units; }, step: step, setup: setup, startCav: startCav, postureOf: postureOf, AI: AI, aiReport: aiReport, aiSystem: aiSystem, aiSchema: aiSchema, scene: function (k) { S.scene = k; } };
 requestAnimationFrame(frame);
 })();
 </script>
