@@ -21,7 +21,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .act.hot { background: var(--red); border-color: var(--red); font-weight: 700; }
 .act:disabled { opacity: .35; }
 .act[hidden] { display: none; }
-canvas { position: fixed; left: 0; top: 0; touch-action: none; display: block; }
+#cv { position: fixed; left: 0; top: 0; touch-action: none; display: block; }
+#body { display: block; }
 #count { position: fixed; right: 10px; z-index: 4; background: rgba(236,230,214,.94); border-radius: 10px; padding: 8px 12px; font-size: 12px; display: grid; grid-template-columns: auto auto auto auto; gap: 2px 10px; align-items: center; }
 #count i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
 #count span { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; font-size: 13px; }
@@ -63,7 +64,7 @@ canvas { position: fixed; left: 0; top: 0; touch-action: none; display: block; }
   <span id="clock">0:00</span>
   <div class="grp"><button id="play" aria-label="止める">❚❚</button><button data-sp="0.25">×¼</button><button data-sp="0.5" aria-pressed="true">×½</button><button data-sp="1">×1</button><button data-sp="2">×2</button><button data-sp="4">×4</button></div>
   <button class="act hot" id="cav" hidden>騎兵で側面を突く</button>
-  <div class="grp" role="group" aria-label="色分け"><button data-col="side" aria-pressed="true">軍</button><button data-col="fear">恐怖</button><button data-col="stam">息</button><button data-col="hp">体力</button></div>
+  <div class="grp" role="group" aria-label="色分け"><button data-col="side" aria-pressed="true">軍</button><button data-col="fear">恐怖</button><button data-col="stam">息</button><button data-col="bal">体勢</button></div>
   <button class="act" id="again">やり直す</button>
 </header>
 <canvas id="cv"></canvas>
@@ -105,7 +106,8 @@ var MOVES = {
   feint:  { name: 'フェイント', wind: 0.26, dmg: 0, cost: 0.04, loc: {}, sh: 1, pa: 1, dg: 1 },
   ride:   { name: '馬上からの斬り下ろし', wind: 0.45, dmg: 40, cost: 0.08, loc: { head: 0.4, torso: 0.4, arm: 0.2 }, sh: 0.85, pa: 0.65, dg: 0.8 }
 };
-var LOC = { head: '頭', torso: '胴', arm: '腕', leg: '脚' };
+var LOC = { head: '頭', torso: '胴', armL: '盾の腕', armR: '武器の腕', legL: '左脚', legR: '右脚' };
+var SEV = ['', 'かすり傷', '深手', '致命傷'];
 
 function makeUnit(side, type, cx, cy, face, files, ranks, sf, sr, opt) {
   opt = opt || {};
@@ -120,13 +122,13 @@ function makeUnit(side, type, cx, cy, face, files, ranks, sf, sr, opt) {
       str: between(0.3, 0.95), skill: vet ? between(0.5, 0.92) : between(0.18, 0.6), courage: vet ? between(0.55, 0.92) : between(0.25, 0.65),
       disc: between(T.disc[0], T.disc[1]), armor: between(T.armor[0], T.armor[1]), helm: between(T.helm[0], T.helm[1]), shield: between(T.shield[0], T.shield[1]),
       aggr: between(0.2, 0.9), sf: (f - (files - 1) / 2) * sf + between(-0.1, 0.1), sr: ((ranks - 1) / 2 - r) * sr,
-      x: 0, y: 0, vx: 0, vy: 0, face: face, fear: 0, fat: 0, stam: 1, state: 'ok', wounded: false, wounds: { arm: 0, leg: 0, head: 0 },
+      x: 0, y: 0, vx: 0, vy: 0, face: face, fear: 0, fat: 0, stam: 1, state: 'ok',
       act: null, actT: 0, actTotal: 0, move: null, target: null, defUntil: 0, counter: false, thr: 0, thrNext: 0, kills: 0, killedBy: null,
       flash: 0, shieldFlash: 0, parryFlash: 0, strikeFlash: 0, stats: { att: 0, hit: 0, def: 0, took: 0 }
     };
     if (officer) { s.courage = 0.95; s.skill = 0.85; s.disc = 0.95; s.age = Math.round(between(30, 50)); u.officer = s.id; }
     if (opt.stats) for (var k in opt.stats) s[k] = opt.stats[k];
-    s.maxHp = s.hp = Math.round(80 + 50 * s.str);
+    s.bal = 1; s.w = { head: 0, torso: 0, armL: 0, armR: 0, legL: 0, legR: 0 }; s.bleed = 0; s.fallT = 0; s.disarmed = false;
     var p = slotPos(u, s); s.x = p.x; s.y = p.y;
     soldiers.push(s);
   }
@@ -136,7 +138,7 @@ function slotPos(u, s) { var fx = Math.cos(u.face), fy = Math.sin(u.face); retur
 
 function setup(seed) {
   S.seed = seed; rnd = rng(seed); soldiers = []; units = []; S.t = 0; S.cavGo = false; S.fx = []; S.pops = []; S.sel = null; S.lastVetFeed = -99;
-  S.tally = { att: 0, shield: 0, parry: 0, dodge: 0, hit: 0, feint: 0 };
+  S.tally = { att: 0, shield: 0, parry: 0, dodge: 0, feint: 0, armor: 0, light: 0, deep: 0, crit: 0, fall: 0, coup: 0 }; S.downs = [];
   feedClear();
   var cavBtn = document.getElementById('cav');
   if (S.scene === 'duel') {
@@ -159,7 +161,7 @@ function setup(seed) {
 }
 
 /* --- 近くの兵 --- */
-function alive(s) { return s.state === 'ok' || s.state === 'flee'; }
+function alive(s) { return s.state === 'ok' || s.state === 'flee' || s.state === 'fallen'; }
 function rebuild() {
   grid.clear();
   for (var i = 0; i < soldiers.length; i++) {
@@ -208,6 +210,7 @@ function closeRanks() {
 /* --- 兵ひとりの判断と動き --- */
 function stepSoldiers() {
   rebuild();
+  S.downs = soldiers.filter(function (s) { return s.state === 'down'; });
   soldiers.forEach(function (s) { s.thr = s.thrNext; s.thrNext = 0; });
   soldiers.forEach(function (s) { if (s.act === 'wind' && s.target != null) soldiers[s.target].thrNext++; });
   for (var i = 0; i < soldiers.length; i++) {
@@ -223,12 +226,23 @@ function stepSoldiers() {
     ed = Math.sqrt(ed);
     if (s.flash > 0) s.flash -= DT; if (s.shieldFlash > 0) s.shieldFlash -= DT; if (s.parryFlash > 0) s.parryFlash -= DT; if (s.strikeFlash > 0) s.strikeFlash -= DT;
     s.engaged = false;
-    var tx = s.x, ty = s.y, sp = T.walk * (1 - 0.6 * s.wounds.leg), wantFace = s.face;
+    var tx = s.x, ty = s.y, sp = T.walk * (1 - 0.7 * legW(s)), wantFace = s.face;
+    if (s.bleed > 0 && rnd() < 0.02 * s.bleed * DT) { down(s, null, s.w.torso >= 2 ? 'torso' : 'head', '出血'); continue; } // 深手からの出血で力尽きる
+    if (s.state === 'fallen') {
+      // 倒れている:起き上がるまで、身を守れない
+      s.act = null; s.vx *= 0.5; s.vy *= 0.5; s.fallT -= DT; s.fear = Math.min(1.6, s.fear + 0.05 * DT);
+      if (s.fallT <= 0) {
+        if (legW(s) >= 1) { down(s, null, s.w.legL >= 3 ? 'legL' : 'legR', '脚の傷'); continue; }
+        s.state = s.prev === 'flee' ? 'flee' : 'ok'; s.bal = 0.5; pop(s, '立ち上がった', '#9cc0ff');
+      }
+      continue;
+    }
     if (s.state === 'flee') {
       var home = s.side === 'blue' ? 1 : -1, vx = 0, vy = home;
       if (e && ed < 20) { vx += (s.x - e.x) / ed * 1.2; vy += (s.y - e.y) / ed * 0.6; }
       var l = Math.sqrt(vx * vx + vy * vy) || 1;
-      sp = T.run * (1 - 0.45 * s.fat) * (1 - 0.6 * s.wounds.leg);
+      sp = T.run * (1 - 0.45 * s.fat) * (1 - 0.7 * legW(s));
+      s.bal = Math.min(1, s.bal + 0.3 * DT);
       tx = s.x + vx / l * 5; ty = s.y + vy / l * 5; wantFace = Math.atan2(vy, vx);
       s.act = null;
       if (!e || ed > 25) s.fear = Math.max(0, s.fear - 0.025 * DT);
@@ -238,7 +252,7 @@ function stepSoldiers() {
       var slot = u.free ? null : slotPos(u, s);
       if (slot) { tx = slot.x; ty = slot.y; wantFace = u.face; }
       var reach = T.reach;
-      if (e && e.state === 'ok' && ed < reach + 0.35) {
+      if (e && (e.state === 'ok' || e.state === 'fallen') && ed < reach + 0.35) {
         // 間合いの中:自分の得意な間合いを保とうとする(後ろが詰まっていれば下がれない)
         s.engaged = true; wantFace = Math.atan2(e.y - s.y, e.x - s.x);
         var keep = s.type === 'spear' ? 2.0 : s.mounted ? 1.4 : 1.3;
@@ -268,7 +282,8 @@ function stepSoldiers() {
       if (s.thr >= 2) df += 0.05 * (s.thr - 1) * (allies >= 8 ? 0.25 : 1) * DT; // 二人以上に同時に狙われている(孤立していると特に怖い)
       df += 0.08 * Math.max(0, foes / (allies + 1) - 1.3) * DT;
       if (fleeing) df += 0.3 * fleeing / (fleeing + Math.min(allies, 25) + 1) * DT;
-      if (s.wounded) df += 0.02 * DT;
+      df += 0.012 * woundSum(s) * (u.free ? 0.4 : 1) * DT;
+      if (s.disarmed) df += 0.04 * DT;
       df += (1 - s.stam) * 0.02 * DT;
       if (allies >= 20) df -= 0.012 * DT;
       if (off && off !== s && off.state === 'ok' && dist(off, s) < 14) df -= 0.03 * DT;
@@ -276,7 +291,8 @@ function stepSoldiers() {
       s.fear = clamp(s.fear + df, 0, 1.6);
       if (s.state === 'ok' && s.fear > s.courage + 0.3 * s.disc + (off && off.state === 'ok' && off !== s ? 0.08 : 0)) flee(s);
       // 息(すぐ戻る)と疲れ(ゆっくり溜まる)
-      if (!s.act || s.act === 'guard') s.stam = Math.min(1, s.stam + (s.engaged ? 0.06 : 0.14) * DT * (1 - 0.5 * s.fat));
+      if (!s.act || s.act === 'guard') s.stam = Math.min(1, s.stam + (s.engaged ? 0.06 : 0.14) * DT * (1 - 0.5 * s.fat) * (1 - Math.min(0.7, 0.35 * s.bleed)));
+      if (s.act !== 'stagger' && s.act !== 'wind') s.bal = Math.min(1, s.bal + 0.16 * DT * (0.5 + 0.5 * s.stam) * (1 - 0.6 * legW(s)) * (!u.free && !behindFree(s, s.face) ? 2.2 : 1)); // 体勢は少しずつ立て直す(後ろの仲間が背中を支えてくれると早い)
       s.fat = clamp(s.fat + (s.engaged ? 0.004 : sp > T.walk * 1.4 ? 0.002 : -0.003) * DT, 0, 1);
     }
     // 動く(押し合う)
@@ -328,41 +344,6 @@ function enemiesInReach(s) {
   });
   return out;
 }
-function fight(s) {
-  if (s.act) {
-    s.actT -= DT;
-    if (s.actT > 0) return;
-    if (s.act === 'wind') { release(s); return; }
-    s.act = null;
-  }
-  if (s.state !== 'ok') return;
-  var list = enemiesInReach(s); if (!list.length) return;
-  // 誰を狙うか:近い・よそ見している・体勢を崩している相手ほど
-  var best = null, bs = -1e9;
-  list.forEach(function (c) {
-    var o = c.o, sc = -c.d * 0.8;
-    if (o.state === 'flee') sc += 3;
-    if (o.act === 'stagger' || o.act === 'recover' || o.act === 'wind') sc += 1.5;
-    if (o.target != null && o.target !== s.id && o.act === 'wind') sc += 1.2; // ほかの者と打ち合っている
-    if (Math.abs(angDiff(o.face, Math.atan2(s.y - o.y, s.x - o.x))) > 1.2) sc += 2; // こちらを見ていない
-    if (o.target === s.id) sc += 0.6;
-    if (sc > bs) { bs = sc; best = o; }
-  });
-  // 打ちかかるか、構えて待つか(攻め気・息・腕前で)
-  var open = best.act === 'stagger' || best.act === 'recover' || best.state === 'flee';
-  var urge = 0.35 + 0.9 * s.aggr + (open ? 1.5 : 0) + (s.counter ? 2 : 0) - (1 - s.stam) * 1.4;
-  if (!units[s.unit].free) urge *= 0.6; // 隊列の中では、むやみに打ちかからず機を待つ
-  if (pastAlly(s, best)) urge *= 0.45; // 味方の肩越しにしか届かない
-  if (rnd() > urge * DT * 1.0) { s.act = 'guard'; s.actT = 0.1; return; } // 構えて機を見る
-  var mv = chooseMove(s, best);
-  if (s.stam < MOVES[mv].cost * 0.6) { s.act = 'guard'; s.actT = 0.25; return; }
-  s.act = 'wind'; s.move = mv; s.target = best.id;
-  var w = MOVES[mv].wind * (1 + (1 - s.stam) * 0.6) * (1 + s.wounds.arm * 0.6) * (1.2 - 0.4 * s.skill) * between(0.85, 1.15);
-  if (s.counter) { w *= 0.5; s.counter = false; }
-  s.actT = s.actTotal = w;
-  s.stam = Math.max(0, s.stam - MOVES[mv].cost);
-  s.stats.att++;
-}
 function chooseMove(s, d) {
   var opts = [], add = function (k, w) { if (w > 0) opts.push([k, w]); };
   var facing = Math.abs(angDiff(d.face, Math.atan2(s.y - d.y, s.x - d.x))) < 1.1, shielded = facing && d.shield > 0.4 && d.state === 'ok';
@@ -381,6 +362,63 @@ function chooseMove(s, d) {
   for (var i = 0; i < opts.length; i++) { r -= opts[i][1]; if (r <= 0) return opts[i][0]; }
   return opts[0][0];
 }
+function wv(sev) { return [0, 0.15, 0.6, 1][sev || 0]; }
+function legW(s) { return Math.max(wv(s.w.legL), wv(s.w.legR)); }
+function woundSum(s) { var n = 0; for (var k in s.w) n += s.w[k]; return n; }
+function isOpen(o) { return o.state === 'fallen' || o.state === 'flee' || o.bal < 0.4 || o.act === 'stagger' || o.act === 'recover'; }
+function fight(s) {
+  if (s.act) {
+    s.actT -= DT;
+    if (s.actT > 0) return;
+    if (s.act === 'wind') { release(s); return; }
+    s.act = null;
+  }
+  if (s.state !== 'ok') return;
+  var list = enemiesInReach(s);
+  if (!list.length) { coupDeGrace(s); return; }
+  // 誰を狙うか:倒れた者・体勢の崩れた者・よそ見している者ほど
+  var best = null, bs = -1e9;
+  list.forEach(function (c) {
+    var o = c.o, sc = -c.d * 0.8;
+    if (o.state === 'fallen') sc += 4;
+    if (o.state === 'flee') sc += 3;
+    if (o.bal < 0.4) sc += 2.5;
+    if (o.act === 'stagger' || o.act === 'recover' || o.act === 'wind') sc += 1.5;
+    if (o.target != null && o.target !== s.id && o.act === 'wind') sc += 1.2;
+    if (o.state === 'ok' && Math.abs(angDiff(o.face, Math.atan2(s.y - o.y, s.x - o.x))) > 1.2) sc += 2;
+    if (o.target === s.id) sc += 0.6;
+    if (sc > bs) { bs = sc; best = o; }
+  });
+  if (s.disarmed) { // 武器を落とした:盾で押すくらいしかできない
+    if (s.shield > 0 && best.state === 'ok' && dist(s, best) < 1.4 && rnd() < 0.3 * DT) startAttack(s, best, 'bash', false);
+    return;
+  }
+  // 隙を見たら迷わず打ち込む。そうでなければ構えて機を待つ
+  var open = isOpen(best);
+  var urge = 0.35 + 0.9 * s.aggr + (open ? 4 : 0) + (s.counter ? 2 : 0) - (1 - s.stam) * 1.4;
+  if (!open) urge *= units[s.unit].free ? 0.5 : 0.35; // 隙がなければ、構えて探り合う
+  if (pastAlly(s, best)) urge *= 0.45;
+  if (rnd() > urge * DT * 1.0) { s.act = 'guard'; s.actT = 0.1; return; }
+  var mv = chooseMove(s, best);
+  if (s.stam < MOVES[mv].cost * 0.6 && !open) { s.act = 'guard'; s.actT = 0.25; return; }
+  startAttack(s, best, mv, open);
+}
+function startAttack(s, best, mv, open) {
+  s.act = 'wind'; s.move = mv; s.target = best.id;
+  var w = MOVES[mv].wind * (1 + (1 - s.stam) * 0.6) * (1 + wv(s.w.armR) * 0.8) * (1.2 - 0.4 * s.skill) * between(0.85, 1.15);
+  if (s.counter) { w *= 0.5; s.counter = false; }
+  if (open) w *= 0.55; // 隙につけ込む一撃は速い
+  s.actT = s.actTotal = w;
+  s.stam = Math.max(0, s.stam - MOVES[mv].cost);
+  s.stats.att++;
+}
+function coupDeGrace(s) {
+  // 届く所に倒れて動けない敵がいれば、とどめを刺す
+  if (!S.downs.length || rnd() > 0.6 * DT) return;
+  var reach = TYPES[s.type].reach, t = null;
+  for (var i = 0; i < S.downs.length; i++) { var o = S.downs[i]; if (o.side !== s.side && o.state === 'down' && dist(s, o) < reach + 0.3) { t = o; break; } }
+  if (t) { s.act = 'wind'; s.move = s.type === 'spear' ? 'thrust' : 'cut'; s.target = t.id; s.actT = s.actTotal = 0.4; }
+}
 function canDefend(d, a) {
   if (d.state !== 'ok') return false;
   if (d.act === 'stagger') return false;
@@ -388,29 +426,48 @@ function canDefend(d, a) {
   if (S.t < d.defUntil) return false; // さっき別の一手を受けたばかり
   return Math.abs(angDiff(d.face, Math.atan2(a.y - d.y, a.x - d.x))) < 1.4; // 見えている相手だけ
 }
+function flanked(d) {
+  // 両隣に味方が並んでいるか(盾の壁・かばい合い)
+  var fx = Math.cos(d.face), fy = Math.sin(d.face), n = 0;
+  near(d.x, d.y, 1.6, function (o) {
+    if (o === d || o.side !== d.side || o.state !== 'ok') return;
+    var px = o.x - d.x, py = o.y - d.y, lat = Math.abs(-fy * px + fx * py), fw = fx * px + fy * py;
+    if (lat > 0.6 && lat < 1.6 && Math.abs(fw) < 0.8) n++;
+  });
+  return n;
+}
+function exposure(d, a) {
+  // どれだけ無防備か:倒れている・逃げている・体勢が崩れている・背を向けているほど、深く入る
+  var o = 1, from = Math.abs(angDiff(d.face, Math.atan2(a.y - d.y, a.x - d.x)));
+  if (d.state === 'fallen') o = 2.6; else if (d.state === 'flee') o = 2.2;
+  else { if (d.bal < 0.4) o += (0.4 - d.bal) * 3; if (d.act === 'stagger') o += 0.8; if (d.act === 'recover') o += 0.35; }
+  if (from > 1.9) o *= 1.4; else if (from > 1.05) o *= 1.15;
+  if (d.state === 'ok' && !units[d.unit].free) { var nb = flanked(d); if (nb) o = 1 + (o - 1) * (nb >= 2 ? 0.35 : 0.6); } // 隣の仲間がかばう
+  return o;
+}
 function release(a) {
   var d = soldiers[a.target], M = MOVES[a.move], T = TYPES[a.type];
   a.act = 'recover'; a.actT = 0.3; a.strikeFlash = 0.12;
-  if (!d || !alive(d) || dist(a, d) > T.reach + 0.5) { a.actT = 0.2; return; }
+  if (!d || d.state === 'dead' || d.state === 'gone' || dist(a, d) > T.reach + 0.5) { a.actT = 0.2; return; }
+  if (d.state === 'down') { S.tally.coup++; kill(d, a, 'head', true); return; }
   var close = dist(a, d) < 1.1 && a.type === 'spear', over = pastAlly(a, d);
   S.tally.att++;
   if (a.move === 'feint') {
-    // フェイント:見破られなければ、相手は空振りの受けで体勢が戻らない
     if (canDefend(d, a)) {
       var read = clamp(0.2 + 0.7 * (d.skill - a.skill * 0.7), 0.05, 0.9);
-      if (rnd() > read) { d.act = 'recover'; d.actT = 0.4; d.defUntil = S.t + 0.4; S.tally.feint++; log(a, 'フェイント → ' + d.name + 'が釣られた', 'bad'); pop(d, '釣られた', '#ffd06b'); }
+      if (rnd() > read) { d.act = 'recover'; d.actT = 0.4; d.defUntil = S.t + 0.4; d.bal -= 0.15; S.tally.feint++; log(a, 'フェイント → ' + d.name + 'が釣られて体が開いた', 'bad'); pop(d, '釣られた', '#ffd06b'); }
       else { log(a, 'フェイント → ' + d.name + 'は見切った', 'def'); pop(d, '見切った', '#9cc0ff'); d.counter = true; a.act = 'recover'; a.actT = 0.3; return; }
     }
-    a.act = 'wind'; a.move = rnd() < 0.5 ? 'cut' : 'stab'; a.actT = a.actTotal = 0.22; return;
+    a.act = 'wind'; a.move = rnd() < 0.5 ? 'cut' : 'stab'; a.actT = a.actTotal = 0.2; return;
   }
   var from = angDiff(d.face, Math.atan2(a.y - d.y, a.x - d.x)), side = Math.abs(from) > 1.9 ? 'rear' : Math.abs(from) > 1.05 ? 'flank' : 'front';
   var leftSide = from < 0; // 盾は左腕
   if (canDefend(d, a)) {
-    // 受け方を選ぶ:盾・受け流し・かわす(腕前が低いほど選び方がまずい)
-    var stf = (0.55 + 0.45 * d.stam) * (d.act === 'recover' ? 0.55 : 1) * (over ? 1.25 : 1); // 打ち込んだ直後は受けが甘い。肩越しの一撃は見えやすい
-    var ps = d.shield > 0 ? (0.6 + 0.45 * d.shield) * (0.75 + 0.25 * d.skill) * (1 - 0.85 * d.wounds.arm) * stf * M.sh * (leftSide || Math.abs(from) < 0.35 ? 1 : 0.6) : 0;
-    var pp = (0.3 + 0.55 * d.skill) * stf * (1 - 0.5 * d.wounds.arm) * M.pa * (d.type === 'spear' && dist(a, d) < 1.3 ? 0.55 : 1) * (d.mounted ? 0.8 : 1);
-    var space = behindFree(d, d.face), pd = (0.3 + 0.45 * d.skill) * (1 - 0.85 * d.wounds.leg) * (0.35 + 0.65 * d.stam) * M.dg * (space ? 1 : 0.2) * (d.mounted ? 0.5 : 1);
+    var stf = (0.55 + 0.45 * d.stam) * (d.act === 'recover' ? 0.55 : 1) * (over ? 1.25 : 1) * (d.bal < 0.4 ? 0.3 + d.bal : 1);
+    var wall = !units[d.unit].free ? flanked(d) : 0;
+    var ps = d.shield > 0 ? (wall >= 2 ? 1.18 : wall ? 1.08 : 1) * (0.6 + 0.45 * d.shield) * (0.75 + 0.25 * d.skill) * (1 - 0.8 * wv(d.w.armL)) * stf * M.sh * (leftSide || Math.abs(from) < 0.35 ? 1 : 0.6) : 0;
+    var pp = d.disarmed ? 0 : (0.3 + 0.55 * d.skill) * stf * (1 - 0.7 * wv(d.w.armR)) * M.pa * (d.type === 'spear' && dist(a, d) < 1.3 ? 0.55 : 1) * (d.mounted ? 0.8 : 1);
+    var space = behindFree(d, d.face), pd = (0.3 + 0.45 * d.skill) * (1 - 0.85 * legW(d)) * (0.35 + 0.65 * d.stam) * M.dg * (space ? 1 : 0.2) * (d.mounted ? 0.5 : 1) * (d.bal < 0.4 ? 0.4 : 1);
     var noise = (1 - d.skill) * 0.3, c = [['shield', ps + (rnd() - 0.5) * noise], ['parry', pp + (rnd() - 0.5) * noise], ['dodge', pd + (rnd() - 0.5) * noise]].sort(function (x, y) { return y[1] - x[1]; })[0][0];
     var p = c === 'shield' ? ps : c === 'parry' ? pp : pd;
     d.defUntil = S.t + 0.42;
@@ -420,61 +477,100 @@ function release(a) {
       d.stats.def++;
       if (c === 'shield') {
         S.tally.shield++; d.shieldFlash = 0.22; a.actT = 0.35;
-        if (a.move === 'bash') { push(d, a, 0.3); log(a, '盾打ち → ' + d.name + 'は盾で踏みとどまった', 'def'); pop(d, '踏みとどまる', '#9cc0ff'); return; }
-        if ((a.move === 'cut' || a.move === 'ride') && a.str > d.str + 0.25 && rnd() < 0.4) { d.act = 'stagger'; d.actT = 0.45; log(a, M.name + ' → ' + d.name + 'は盾で受けたが、重さによろめいた', 'bad'); pop(d, '盾・よろめく', '#ffd06b'); return; }
-        log(a, M.name + ' → ' + d.name + 'が盾で受けた', 'def'); pop(d, '盾', '#9cc0ff'); return;
+        var heavy = a.move === 'cut' || a.move === 'ride' || a.move === 'bash';
+        d.bal -= (a.move === 'bash' ? 0.28 : heavy ? 0.22 : 0.09) * (0.6 + a.str - d.str * 0.5) * (1.3 - 0.5 * d.stam);
+        if (a.move === 'bash') push(d, a, 0.3);
+        if (d.bal < 0.4) { log(a, M.name + ' → ' + d.name + 'は盾で受けたが、体勢が崩れた', 'bad'); pop(d, '体勢が崩れた', '#ffd06b'); }
+        else { log(a, M.name + ' → ' + d.name + 'が盾で受けた', 'def'); pop(d, '盾', '#9cc0ff'); }
+        checkFall(d, a); return;
       }
-      if (c === 'parry') { S.tally.parry++; d.parryFlash = 0.2; a.act = 'recover'; a.actT = 0.6; d.counter = true; log(a, M.name + ' → ' + d.name + 'が受け流した(すかさず反撃へ)', 'def'); pop(d, '受け流し', '#9cc0ff'); return; }
-      S.tally.dodge++; push(d, a, 0.7); a.act = 'recover'; a.actT = 0.5; log(a, M.name + ' → ' + d.name + 'が下がってかわした', 'def'); pop(d, 'かわした', '#9cc0ff'); return;
+      if (c === 'parry') { S.tally.parry++; d.parryFlash = 0.2; a.act = 'recover'; a.actT = 0.6; a.bal -= 0.22; d.counter = true; log(a, M.name + ' → ' + d.name + 'が受け流した(' + a.name + 'の体が流れた)', 'def'); pop(d, '受け流し', '#9cc0ff'); pop(a, '体が流れた', '#ffd06b'); return; }
+      S.tally.dodge++; push(d, a, 0.7); d.bal -= 0.05; a.act = 'recover'; a.actT = 0.5; a.bal -= 0.1; log(a, M.name + ' → ' + d.name + 'が下がってかわした', 'def'); pop(d, 'かわした', '#9cc0ff'); return;
     }
-    if (c === 'dodge' && !space) pop(d, '下がれない', '#ffd06b');
+    d.bal -= 0.2; // 受けそこねて体勢が乱れる
+    if (c === 'dodge' && !space) { pop(d, '下がれない', '#ffd06b'); d.bal -= 0.15; }
   }
-  // 通った
   if (a.move === 'bash') {
-    d.act = 'stagger'; d.actT = 0.7; d.defUntil = S.t + 0.7; push(d, a, 0.6); d.fear = Math.min(1.6, d.fear + 0.04);
-    log(a, '盾打ち → ' + d.name + 'の体勢が崩れた', 'bad'); pop(d, '体勢崩れ', '#ffd06b'); return;
+    d.bal -= 0.5; d.act = 'stagger'; d.actT = 0.6; d.defUntil = S.t + 0.6; push(d, a, 0.6);
+    log(a, '盾打ち → ' + d.name + 'の体勢が崩れた', 'bad'); pop(d, '体勢が崩れた', '#ffd06b'); checkFall(d, a); return;
   }
-  var loc = pickLoc(M.loc), arm = loc === 'head' ? d.helm : loc === 'torso' ? d.armor : loc === 'arm' ? d.armor * 0.6 : d.armor * 0.4;
-  var dmg = M.dmg * (0.6 + 0.6 * a.str) * between(0.65, 1.35) * (1 - arm * 0.7) * (close ? 0.6 : 1) * (over ? 0.55 : 1) * (side === 'rear' ? 1.3 : 1);
-  if (loc === 'head') dmg *= 1.4;
-  a.stats.hit++; d.stats.took++; S.tally.hit++;
-  hurt(d, dmg, a, side, loc);
-  if (alive(d)) { log(a, M.name + ' → ' + d.name + 'の' + LOC[loc] + 'に入った' + (side !== 'front' ? (side === 'rear' ? '(背後から)' : '(横から)') : ''), 'hit'); pop(d, LOC[loc] + 'に命中', '#ff7a5c'); }
+  // 当たった:どこに、どれだけ深く入ったか(腕前・力・相手の無防備さ − 鎧)
+  var loc = pickLoc(M.loc, leftSide), armor = loc === 'head' ? d.helm : loc === 'torso' ? d.armor : loc.charAt(0) === 'a' ? d.armor * 0.6 : d.armor * 0.45;
+  var q = (0.55 + 0.45 * a.skill) * (0.6 + 0.6 * a.str) * (1 - 0.5 * wv(a.w.armR)) * (1 - 0.3 * a.fat) * between(0.5, 1.5) * (M.dmg / 30) * exposure(d, a) * (close ? 0.6 : 1) * (over ? 0.55 : 1);
+  a.stats.hit++;
+  wound(d, a, loc, q - armor * 0.9, side, M.name);
 }
-function pickLoc(t) { var r = rnd(), k; for (k in t) { r -= t[k]; if (r <= 0) return k; } return 'torso'; }
-function push(d, a, m) { var dx = d.x - a.x, dy = d.y - a.y, l = Math.hypot(dx, dy) || 1; d.x += dx / l * m; d.y += dy / l * m; }
+function pickLoc(t, leftSide) {
+  var r = rnd(), k = 'torso';
+  for (var key in t) { r -= t[key]; if (r <= 0) { k = key; break; } }
+  if (k === 'arm') return rnd() < (leftSide ? 0.65 : 0.35) ? 'armL' : 'armR';
+  if (k === 'leg') return rnd() < 0.5 ? 'legL' : 'legR';
+  return k;
+}
+function wound(d, a, loc, v, side, how) {
+  // かすり傷・深手・致命傷。体力は減らない。深手の部位は使えなくなり、頭と胴の致命傷で倒れる
+  var sev = v < 0.25 ? 0 : v < 0.75 ? 1 : v < 1.25 ? 2 : 3;
+  d.flash = 0.25;
+  var tag = side === 'rear' ? '(背後から)' : side === 'flank' ? '(横から)' : '';
+  if (sev === 0) { d.bal -= 0.14; S.tally.armor++; pop(d, '鎧が止めた', '#d8dde2'); log(a, how + ' → ' + d.name + 'の' + LOC[loc] + 'を鎧が止めた', 'def'); checkFall(d, a); return; }
+  if (d.w[loc] >= 2 && sev >= 2) sev = 3;
+  d.w[loc] = Math.max(d.w[loc], sev);
+  d.stats.took++;
+  S.fx.push({ x: d.x, y: d.y, t: S.t });
+  d.fear = Math.min(1.6, d.fear + [0, 0.05, 0.15, 0.3][sev] * (units[d.unit].free ? 0.5 : 1) + (side === 'rear' ? 0.1 : 0)); // 一騎打ちで覚悟を決めた者は、傷くらいでは引かない
+  S.tally[['', 'light', 'deep', 'crit'][sev]]++;
+  if (sev === 1) { d.bal -= 0.2; if (loc === 'head') { d.act = 'stagger'; d.actT = 0.3; } }
+  if (sev === 2) {
+    if (loc === 'head') { d.act = 'stagger'; d.actT = 1.0; d.bal -= 0.45; d.bleed += 0.5; }
+    else if (loc === 'torso') { d.bleed += 1; d.bal -= 0.3; d.stam = Math.max(0, d.stam - 0.3); }
+    else if (loc === 'armL') { d.bal -= 0.15; if (d.shield > 0 && rnd() < 0.45) { d.shield = 0; pop(d, '盾を落とした', '#ffb36b'); } }
+    else if (loc === 'armR') { d.bal -= 0.15; if (rnd() < 0.45) { d.disarmed = true; pop(d, '武器を落とした', '#ffb36b'); } }
+    else { d.bal -= 0.5; }
+  }
+  if (sev === 3) {
+    if (loc === 'head' || loc === 'torso') { if (rnd() < 0.6) { kill(d, a, loc); log(a, how + ' → ' + d.name + 'の' + LOC[loc] + 'に致命の一撃' + tag, 'bad'); return; } down(d, a, loc, how); return; }
+    if (loc.charAt(0) === 'l') { d.w[loc] = 3; d.bal = -1; d.bleed += 0.8; }
+    else { d.bleed += 1.2; d.bal -= 0.6; if (loc === 'armL') d.shield = 0; else d.disarmed = true; }
+  }
+  pop(d, LOC[loc] + 'に' + SEV[sev], sev === 1 ? '#ffd06b' : '#ff7a5c');
+  log(a, how + ' → ' + d.name + 'の' + LOC[loc] + 'に' + SEV[sev] + tag, sev === 1 ? 'hit' : 'bad');
+  checkFall(d, a);
+}
+function checkFall(s, by) {
+  if ((s.state === 'ok' || s.state === 'flee') && s.bal <= 0) {
+    s.prev = s.state; s.state = 'fallen'; s.act = null; s.fallT = between(1.5, 3) * (1 + 2 * legW(s));
+    S.tally.fall++; pop(s, '倒れた', '#ffb36b'); log(null, s.name + 'が倒れた', 'bad');
+  }
+}
+function down(d, a, loc, how) {
+  d.state = 'down'; d.act = null; d.killedBy = a ? a.id : null;
+  log(a, how + ' → ' + d.name + 'の' + LOC[loc] + 'に致命傷。倒れて動けない', 'bad'); pop(d, LOC[loc] + 'に致命傷', '#ff5a3c');
+  near(d.x, d.y, 5, function (o) { if (o.side === d.side && o.state === 'ok') o.fear = Math.min(1.6, o.fear + 0.04 * (1 - 0.45 * o.courage)); });
+}
 function chargeHit(r, d) {
   r.impacted = true;
   var from = Math.abs(angDiff(d.face, Math.atan2(r.y - d.y, r.x - d.x)));
-  if (d.type === 'spear' && from < 0.9 && d.state === 'ok' && rnd() < 0.55) { hurt(r, between(40, 75), d, 'front', 'torso'); r.vx *= 0.2; r.vy *= 0.2; pop(r, '槍に貫かれた', '#ff7a5c'); return; }
-  hurt(d, between(35, 70) * (1 - d.armor * 0.4), r, from > 1.9 ? 'rear' : from > 1.05 ? 'flank' : 'front', 'torso');
-  if (alive(d)) { d.act = 'stagger'; d.actT = 0.9; d.fear = Math.min(1.6, d.fear + 0.3); push(d, r, 1.2); }
+  if (d.type === 'spear' && from < 0.9 && d.state === 'ok' && rnd() < 0.55) { r.vx *= 0.2; r.vy *= 0.2; wound(r, d, 'torso', between(0.9, 1.8) - r.armor * 0.6, 'front', '槍ぶすま'); r.bal -= 0.6; checkFall(r, d); return; }
+  d.bal -= 0.75; push(d, r, 1.2); d.fear = Math.min(1.6, d.fear + 0.25);
+  wound(d, r, rnd() < 0.5 ? 'torso' : 'head', between(0.5, 1.6) * (from > 1.05 ? 1.3 : 1) - d.armor * 0.6, from > 1.9 ? 'rear' : from > 1.05 ? 'flank' : 'front', '馬の突き当たり');
+  checkFall(d, r);
   r.vx *= 0.45; r.vy *= 0.45;
 }
-function hurt(d, dmg, a, side, loc) {
-  d.hp -= dmg; d.flash = 0.25;
-  d.fear = Math.min(1.6, d.fear + (side === 'rear' ? 0.12 : side === 'flank' ? 0.07 : 0.015) + (loc === 'head' ? 0.04 : 0));
-  S.fx.push({ x: d.x, y: d.y, t: S.t });
-  if (loc === 'arm') d.wounds.arm = Math.min(1, d.wounds.arm + dmg / 55);
-  if (loc === 'leg') d.wounds.leg = Math.min(1, d.wounds.leg + dmg / 55);
-  if (loc === 'head' && d.state === 'ok') { d.act = 'stagger'; d.actT = 0.5; }
-  if (d.hp <= 0) { kill(d, a, loc); return; }
-  if (d.hp < d.maxHp * 0.18 && rnd() < 0.5) { d.state = 'down'; d.killedBy = a ? a.id : null; log(null, d.name + 'は深手を負って倒れた', 'bad'); return; }
-  if (!d.wounded && d.hp < d.maxHp * 0.45) { d.wounded = true; d.fear = Math.min(1.6, d.fear + 0.12); }
-}
-function kill(d, a, loc) {
-  d.state = 'dead'; d.killedBy = a ? a.id : null;
+function kill(d, a, loc, coup) {
+  d.state = 'dead'; d.act = null; d.killedBy = a ? a.id : null;
   if (a) {
     a.kills++;
-    if (S.scene !== 'battle') log(null, d.name + 'は' + (loc ? LOC[loc] + 'に深く受けて' : '') + '討ち取られた', 'bad');
-    else if (a.kills === 3) feed(a.name + '(' + a.age + '・' + (a.vet ? '古参' : '新兵') + ')が3人目を倒した', '');
+    if (coup) log(a, 'とどめ → ' + d.name + 'は息絶えた', 'bad');
+    else if (S.scene === 'battle' && a.kills === 3) feed(a.name + '(' + a.age + '・' + (a.vet ? '古参' : '新兵') + ')が3人目を倒した', '');
   }
-  near(d.x, d.y, 5, function (o) { if (o.side === d.side && o.state === 'ok') o.fear = Math.min(1.6, o.fear + 0.04 * (1 - 0.45 * o.courage)); });
+  if (coup) pop(d, 'とどめ', '#ff5a3c');
+  near(d.x, d.y, 5, function (o) { if (o.side === d.side && o.state === 'ok') o.fear = Math.min(1.6, o.fear + 0.03 * (1 - 0.45 * o.courage)); });
   if (d.officer) {
     feed('隊長の' + d.name + 'が討たれた!' + (d.side === 'blue' ? '青' : '赤') + 'の隊に動揺が走る', 'bad');
     soldiers.forEach(function (o) { if (o.unit === d.unit && o.state === 'ok') o.fear = Math.min(1.6, o.fear + 0.2 * (1 - 0.3 * o.courage)); });
   }
 }
+function push(d, a, m) { var dx = d.x - a.x, dy = d.y - a.y, l = Math.hypot(dx, dy) || 1; d.x += dx / l * m; d.y += dy / l * m; }
 function flee(s) {
   if (s.state !== 'ok') return;
   s.state = 'flee'; s.act = null;
@@ -521,18 +617,25 @@ function makeGrass() {
 function colorOf(s) {
   if (S.col === 'fear') { var k = clamp(s.fear / Math.max(0.3, s.courage + 0.3 * s.disc), 0, 1); return 'rgb(245,' + Math.round(240 - 190 * k) + ',' + Math.round(225 - 200 * k) + ')'; }
   if (S.col === 'stam') { var m = clamp(s.stam, 0, 1); return 'rgb(' + Math.round(240 - 200 * m) + ',' + Math.round(150 + 60 * m) + ',' + Math.round(80 + 160 * m) + ')'; }
-  if (S.col === 'hp') { var h = clamp(s.hp / s.maxHp, 0, 1); return 'rgb(' + Math.round(220 - 150 * h) + ',' + Math.round(70 + 150 * h) + ',80)'; }
+  if (S.col === 'bal') { var h = clamp(s.bal, 0, 1); return 'rgb(' + Math.round(235 - 40 * h) + ',' + Math.round(90 + 130 * h) + ',' + Math.round(60 + 60 * h) + ')'; }
   if (s.state === 'flee') return s.side === 'blue' ? '#a9c1ef' : '#f3b3a6';
   return s.side === 'blue' ? '#2d5fb4' : '#b83d2c';
 }
 function drawSoldier(o, s) {
   var x = sx(o.x), y = sy(o.y), r = Math.max(1.4, (o.mounted ? 0.75 : 0.34) * s), col = colorOf(o), detail = s > 9;
+  if (o.state === 'fallen') {
+    // 倒れている(生きている):横たわった姿
+    g.save(); g.translate(x, y); g.rotate(o.face + 1.3); g.fillStyle = col; g.globalAlpha = 0.85;
+    g.beginPath(); g.ellipse(0, 0, r * 1.5, r * 0.65, 0, 0, 6.3); g.fill(); g.globalAlpha = 1;
+    g.strokeStyle = 'rgba(255,180,100,' + (0.5 + 0.4 * Math.sin(S.t * 8)) + ')'; g.lineWidth = 2; g.stroke(); g.restore();
+    return;
+  }
   g.save(); g.translate(x, y); g.rotate(o.face);
-  if (o.act === 'stagger') g.rotate(Math.sin(S.t * 40) * 0.25);
+  if (o.act === 'stagger' || o.bal < 0.4) g.rotate(Math.sin(S.t * (o.act === 'stagger' ? 40 : 14)) * (o.act === 'stagger' ? 0.25 : 0.12));
   g.fillStyle = col;
   if (o.mounted) { g.beginPath(); g.ellipse(0, 0, r * 1.5, r * 0.7, 0, 0, 6.3); g.fill(); }
   else { g.beginPath(); g.arc(0, 0, r, 0, 6.3); g.fill(); }
-  if (detail && o.state === 'ok') {
+  if (detail && o.state === 'ok' && !o.disarmed) {
     // 武器(右手):溜め=引く、打ち込み=伸ばす
     var reach = TYPES[o.type].reach * s, ang = 0, len = reach * 0.75;
     if (o.act === 'wind') { var k = 1 - o.actT / Math.max(0.01, o.actTotal); ang = o.move === 'cut' || o.move === 'ride' ? -0.9 * k : o.move === 'sweep' ? 1.0 * k : 0.15; len = reach * (0.75 - 0.35 * k); }
@@ -557,11 +660,11 @@ function drawSoldier(o, s) {
   g.restore();
   if (o.officer) { g.fillStyle = '#e3b234'; g.beginPath(); g.moveTo(x, y - r - 9); g.lineTo(x + 8, y - r - 6); g.lineTo(x, y - r - 3); g.closePath(); g.fill(); g.strokeStyle = '#1f2622'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(x, y - r); g.lineTo(x, y - r - 10); g.stroke(); }
   if (detail && o.state === 'ok' && S.scene !== 'battle') {
-    // 体力(緑)と息(青)を体の右横に縦の棒で
+    // 体勢(だいだい)と息(青)を体の横に縦の棒で
     var bh = 1.1 * s, bx = o.side === 'blue' ? x + r + 0.5 * s : x - r - 0.5 * s - 10, by = y - bh / 2;
     g.fillStyle = 'rgba(20,20,20,0.5)'; g.fillRect(bx, by, 4, bh); g.fillRect(bx + 6, by, 4, bh);
-    var h1 = bh * clamp(o.hp / o.maxHp, 0, 1), h2 = bh * clamp(o.stam, 0, 1);
-    g.fillStyle = '#6fcf7a'; g.fillRect(bx, by + bh - h1, 4, h1);
+    var h1 = bh * clamp(o.bal, 0, 1), h2 = bh * clamp(o.stam, 0, 1);
+    g.fillStyle = o.bal < 0.4 ? '#ff7a3c' : '#e8b04a'; g.fillRect(bx, by + bh - h1, 4, h1);
     g.fillStyle = '#7fb6ff'; g.fillRect(bx + 6, by + bh - h2, 4, h2);
   }
 }
@@ -591,9 +694,10 @@ function draw() {
   // 一手の結果を小さく出す(近くで見るとき)
   if (s > 12) {
     g.font = '700 ' + Math.round(clamp(s * 0.32, 11, 15)) + 'px sans-serif'; g.textAlign = 'center';
-    (S.scene === 'battle' ? S.pops.slice(-6) : S.pops).forEach(function (p) {
-      var age = S.t - p.t, al = 1 - age / 1.1, o = soldiers[p.id];
-      var px = sx(o.x), py = sy(o.y) - 0.9 * s - age * 18;
+    var stack = {};
+    (S.scene === 'battle' ? S.pops.slice(-6) : S.pops).slice().reverse().forEach(function (p) {
+      var age = S.t - p.t, al = 1 - age / 1.1, o = soldiers[p.id], k = stack[p.id] = (stack[p.id] || 0) + 1;
+      var px = sx(o.x), py = sy(o.y) - 0.9 * s - age * 18 - (k - 1) * 17; // 同じ兵の文字は上へ積む
       g.globalAlpha = al; g.lineWidth = 3; g.strokeStyle = 'rgba(20,20,20,0.75)'; g.strokeText(p.text, px, py); g.fillStyle = p.color; g.fillText(p.text, px, py); g.globalAlpha = 1;
     });
   }
@@ -604,13 +708,13 @@ function draw() {
 function counts() {
   var el = document.getElementById('count');
   if (S.scene !== 'battle') {
-    var t = S.tally, n = Math.max(1, t.att);
+    var t = S.tally, n = Math.max(1, t.att), r = function (k, v) { return '<small style="text-align:left">' + k + '</small><span>' + v + '</span>'; };
     el.style.gridTemplateColumns = 'auto auto';
-    el.innerHTML = '<small style="text-align:left">打ち込み</small><span>' + t.att + '</span><small style="text-align:left">盾で受けた</small><span>' + t.shield + '</span><small style="text-align:left">受け流した</small><span>' + t.parry + '</span><small style="text-align:left">かわした</small><span>' + t.dodge + '</span><small style="text-align:left">釣られた</small><span>' + t.feint + '</span><small style="text-align:left">入った</small><span>' + t.hit + '(' + Math.round(t.hit / n * 100) + '%)</span>';
+    el.innerHTML = r('打ち込み', t.att) + r('盾・受け流し・かわし', (t.shield + t.parry + t.dodge)) + r('鎧が止めた', t.armor) + r('かすり傷', t.light) + r('深手', t.deep) + r('致命傷', t.crit) + r('倒れた', t.fall) + r('とどめ', t.coup);
     return;
   }
   var c = { blue: [0, 0, 0], red: [0, 0, 0] };
-  soldiers.forEach(function (o) { var k = o.state === 'ok' ? 0 : o.state === 'flee' || o.state === 'gone' ? 1 : 2; c[o.side][k]++; });
+  soldiers.forEach(function (o) { var k = o.state === 'ok' || o.state === 'fallen' ? 0 : o.state === 'flee' || o.state === 'gone' ? 1 : 2; c[o.side][k]++; });
   el.style.gridTemplateColumns = 'auto auto auto auto';
   el.innerHTML = '<small></small><small>戦う</small><small>逃げた</small><small>倒れた</small>' +
     '<i style="background:#2d5fb4"></i><span>' + c.blue[0] + '</span><span>' + c.blue[1] + '</span><span>' + c.blue[2] + '</span>' +
@@ -622,32 +726,51 @@ function stateOf(s) {
   if (s.state === 'dead') return ['戦死', 'dead'];
   if (s.state === 'down') return ['倒れて動けない', 'bad'];
   if (s.state === 'gone') return ['逃げ去った', ''];
+  if (s.state === 'fallen') return ['倒れている', 'bad'];
   if (s.state === 'flee') return ['逃げている', 'bad'];
-  if (s.act === 'stagger') return ['体勢を崩している', 'bad'];
+  if (s.act === 'stagger') return ['よろめいている', 'bad'];
+  if (s.bal < 0.4) return ['体勢が崩れている', 'bad'];
   if (s.act === 'wind') return [MOVES[s.move].name + 'を構えている', 'go'];
   if (s.act === 'recover') return ['打ち込んだあと', ''];
   if (s.defUntil > S.t) return ['受けている', ''];
+  if (s.disarmed) return ['武器を落とした', 'bad'];
   if (s.engaged) return ['間合いの中', ''];
   return ['隊列にいる', ''];
+}
+var SEVCOL = ['#cfc8b4', '#e7c34a', '#e5843a', '#c22f1c'];
+function drawBody(c, s) {
+  // 体の図:部位ごとに傷の深さで色を変える(図の左が盾の腕)
+  c.clearRect(0, 0, 70, 104);
+  var col = function (k) { return SEVCOL[s.w[k]]; };
+  c.fillStyle = col('head'); c.beginPath(); c.arc(35, 13, 10, 0, 6.3); c.fill();
+  c.fillStyle = col('torso'); c.fillRect(23, 26, 24, 34);
+  c.fillStyle = col('armL'); c.fillRect(11, 27, 10, 30);
+  c.fillStyle = col('armR'); c.fillRect(49, 27, 10, 30);
+  c.fillStyle = col('legL'); c.fillRect(23, 62, 11, 38);
+  c.fillStyle = col('legR'); c.fillRect(36, 62, 11, 38);
+  if (s.shield > 0) { c.strokeStyle = '#7a5a34'; c.lineWidth = 4; c.beginPath(); c.arc(16, 42, 13, 1.9, 4.4); c.stroke(); }
+  if (!s.disarmed) { c.strokeStyle = '#3a352c'; c.lineWidth = 3; c.beginPath(); c.moveTo(56, 56); c.lineTo(64, s.type === 'spear' ? 4 : 30); c.stroke(); }
 }
 function renderCard() {
   var el = document.getElementById('card'), s = S.sel != null ? soldiers[S.sel] : null;
   if (!s) { el.classList.remove('open'); return; }
   var st = stateOf(s), T = TYPES[s.type], hold = s.courage + 0.3 * s.disc, by = s.killedBy != null ? soldiers[s.killedBy] : null;
-  var wd = []; if (s.wounds.arm > 0.05) wd.push('腕の傷' + Math.round(s.wounds.arm * 100) + '%'); if (s.wounds.leg > 0.05) wd.push('脚の傷' + Math.round(s.wounds.leg * 100) + '%');
+  var wl = []; for (var k in s.w) if (s.w[k]) wl.push('<span class="w" style="background:' + SEVCOL[s.w[k]] + (s.w[k] >= 2 ? ';color:#fff' : '') + '">' + LOC[k] + ':' + SEV[s.w[k]] + '</span>');
   el.innerHTML = '<div class="ch"><span class="cn" style="color:' + (s.side === 'blue' ? 'var(--blue)' : 'var(--red)') + '">' + s.name + '</span><span class="cs">' + s.home + '・' + s.age + '歳</span><span class="chip ' + st[1] + '">' + st[0] + '</span><button class="x" aria-label="閉じる">×</button></div>' +
-    '<div class="tags">' + (s.officer ? '<span>隊長</span>' : '') + '<span>' + T.name + '</span><span>' + (s.vet ? '古参' : '新兵') + '</span>' + wd.map(function (w) { return '<span class="w">' + w + '</span>'; }).join('') + (s.kills ? '<span>' + s.kills + '人を倒した</span>' : '') + (by ? '<span>' + by.name + 'に討たれた</span>' : '') + '</div>' +
-    '<div class="rows">' +
-      row('体力', s.hp / s.maxHp, '#5a9a5e', Math.max(0, Math.round(s.hp)), null) +
+    '<div class="tags">' + (s.officer ? '<span>隊長</span>' : '') + '<span>' + T.name + '</span><span>' + (s.vet ? '古参' : '新兵') + '</span>' + (s.kills ? '<span>' + s.kills + '人を倒した</span>' : '') + (by ? '<span>' + by.name + 'に討たれた</span>' : '') + '</div>' +
+    '<div style="display:grid;grid-template-columns:70px 1fr;gap:10px;align-items:start;margin-top:8px"><canvas id="body" width="70" height="104" style="width:70px;height:104px"></canvas>' +
+    '<div><div class="rows" style="margin-top:0">' +
+      row('体勢', s.bal, '#d38a2e', '', 0.4) +
       row('息', s.stam, '#5e95d6', pct(s.stam), null) +
       row('恐怖', s.fear / 1.6, '#c94b35', '', hold / 1.6) +
       row('腕前', s.skill, '#4a5a4e', Math.round(s.skill * 100), null) +
       row('力', s.str, '#7d6a4a', Math.round(s.str * 100), null) +
       row('勇気', s.courage, '#8a6bb3', Math.round(s.courage * 100), null) +
-      row('盾', s.shield, '#7a5a34', Math.round(s.shield * 100), null) +
       row('鎧/兜', (s.armor + s.helm) / 2, '#8a8a80', Math.round(s.armor * 100) + '/' + Math.round(s.helm * 100), null) +
-    '</div><div class="tally"><div><b>' + s.stats.att + '</b>打ち込み</div><div><b>' + s.stats.hit + '</b>入れた</div><div><b>' + s.stats.def + '</b>防いだ</div><div><b>' + s.stats.took + '</b>受けた傷</div></div>';
+    '</div><div class="tags">' + (wl.length ? wl.join('') : '<span>無傷</span>') + (s.bleed > 0 && alive(s) ? '<span class="w">出血</span>' : '') + '</div></div></div>' +
+    '<div class="tally"><div><b>' + s.stats.att + '</b>打ち込み</div><div><b>' + s.stats.hit + '</b>当てた</div><div><b>' + s.stats.def + '</b>防いだ</div><div><b>' + s.stats.took + '</b>受けた傷</div></div>';
   el.classList.add('open');
+  drawBody(document.getElementById('body').getContext('2d'), s);
   el.querySelector('.x').onclick = function () { S.sel = null; renderCard(); };
 }
 function feedClear() { document.getElementById('feed').innerHTML = ''; }
