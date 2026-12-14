@@ -137,7 +137,7 @@ function makeUnit(side, type, cx, cy, face, files, ranks, sf, sr, opt) {
 function slotPos(u, s) { var fx = Math.cos(u.face), fy = Math.sin(u.face); return { x: u.cx - fy * s.sf + fx * s.sr, y: u.cy + fx * s.sf + fy * s.sr }; }
 
 function setup(seed) {
-  S.seed = seed; rnd = rng(seed); soldiers = []; units = []; S.t = 0; S.cavGo = false; S.fx = []; S.pops = []; S.sel = null; S.lastVetFeed = -99;
+  S.seed = seed; rnd = rng(seed); soldiers = []; units = []; S.t = 0; S.cavGo = false; S.fx = []; S.vfx = []; S.items = []; S.acc = 0; if (dctx) dctx.clearRect(0, 0, decal.width, decal.height); S.pops = []; S.sel = null; S.lastVetFeed = -99;
   S.tally = { att: 0, shield: 0, parry: 0, dodge: 0, feint: 0, armor: 0, light: 0, deep: 0, crit: 0, fall: 0, coup: 0 }; S.downs = [];
   feedClear();
   var cavBtn = document.getElementById('cav');
@@ -255,7 +255,7 @@ function stepSoldiers() {
       if (e && (e.state === 'ok' || e.state === 'fallen') && ed < reach + 0.35) {
         // 間合いの中:自分の得意な間合いを保とうとする(後ろが詰まっていれば下がれない)
         s.engaged = true; wantFace = Math.atan2(e.y - s.y, e.x - s.x);
-        var keep = s.type === 'spear' ? 2.0 : s.mounted ? 1.4 : 1.3;
+        var keep = s.type === 'spear' ? 2.0 : s.mounted ? 1.4 : 1.5;
         var gap = ed - keep;
         if (gap < -0.2 && !behindFree(s, wantFace)) gap = 0;
         tx = s.x + (e.x - s.x) / ed * gap * 0.6; ty = s.y + (e.y - s.y) / ed * gap * 0.6;
@@ -477,21 +477,21 @@ function release(a) {
       d.stats.def++;
       if (c === 'shield') {
         S.tally.shield++; d.shieldFlash = 0.22; a.actT = 0.35;
-        var heavy = a.move === 'cut' || a.move === 'ride' || a.move === 'bash';
+        var heavy = a.move === 'cut' || a.move === 'ride' || a.move === 'bash'; vfx('block', d, a, heavy ? 1 : 0);
         d.bal -= (a.move === 'bash' ? 0.28 : heavy ? 0.22 : 0.09) * (0.6 + a.str - d.str * 0.5) * (1.3 - 0.5 * d.stam);
         if (a.move === 'bash') push(d, a, 0.3);
         if (d.bal < 0.4) { log(a, M.name + ' → ' + d.name + 'は盾で受けたが、体勢が崩れた', 'bad'); pop(d, '体勢が崩れた', '#ffd06b'); }
         else { log(a, M.name + ' → ' + d.name + 'が盾で受けた', 'def'); pop(d, '盾', '#9cc0ff'); }
         checkFall(d, a); return;
       }
-      if (c === 'parry') { S.tally.parry++; d.parryFlash = 0.2; a.act = 'recover'; a.actT = 0.6; a.bal -= 0.22; d.counter = true; log(a, M.name + ' → ' + d.name + 'が受け流した(' + a.name + 'の体が流れた)', 'def'); pop(d, '受け流し', '#9cc0ff'); pop(a, '体が流れた', '#ffd06b'); return; }
-      S.tally.dodge++; push(d, a, 0.7); d.bal -= 0.05; a.act = 'recover'; a.actT = 0.5; a.bal -= 0.1; log(a, M.name + ' → ' + d.name + 'が下がってかわした', 'def'); pop(d, 'かわした', '#9cc0ff'); return;
+      if (c === 'parry') { S.tally.parry++; vfx('spark', d, a, 0.75); d.parryFlash = 0.2; a.act = 'recover'; a.actT = 0.6; a.bal -= 0.22; d.counter = true; log(a, M.name + ' → ' + d.name + 'が受け流した(' + a.name + 'の体が流れた)', 'def'); pop(d, '受け流し', '#9cc0ff'); pop(a, '体が流れた', '#ffd06b'); return; }
+      S.tally.dodge++; vfx('dust', d, null, 0.6); push(d, a, 0.7); d.bal -= 0.05; a.act = 'recover'; a.actT = 0.5; a.bal -= 0.1; log(a, M.name + ' → ' + d.name + 'が下がってかわした', 'def'); pop(d, 'かわした', '#9cc0ff'); return;
     }
     d.bal -= 0.2; // 受けそこねて体勢が乱れる
     if (c === 'dodge' && !space) { pop(d, '下がれない', '#ffd06b'); d.bal -= 0.15; }
   }
   if (a.move === 'bash') {
-    d.bal -= 0.5; d.act = 'stagger'; d.actT = 0.6; d.defUntil = S.t + 0.6; push(d, a, 0.6);
+    d.bal -= 0.5; d.act = 'stagger'; d.actT = 0.6; d.defUntil = S.t + 0.6; vfx('block', d, a, 1); vfx('dust', d, null, 0.8); push(d, a, 0.6);
     log(a, '盾打ち → ' + d.name + 'の体勢が崩れた', 'bad'); pop(d, '体勢が崩れた', '#ffd06b'); checkFall(d, a); return;
   }
   // 当たった:どこに、どれだけ深く入ったか(腕前・力・相手の無防備さ − 鎧)
@@ -512,11 +512,11 @@ function wound(d, a, loc, v, side, how) {
   var sev = v < 0.25 ? 0 : v < 0.75 ? 1 : v < 1.25 ? 2 : 3;
   d.flash = 0.25;
   var tag = side === 'rear' ? '(背後から)' : side === 'flank' ? '(横から)' : '';
-  if (sev === 0) { d.bal -= 0.14; S.tally.armor++; pop(d, '鎧が止めた', '#d8dde2'); log(a, how + ' → ' + d.name + 'の' + LOC[loc] + 'を鎧が止めた', 'def'); checkFall(d, a); return; }
+  if (sev === 0) { d.bal -= 0.14; vfx('spark', d, a, 0.18); S.tally.armor++; pop(d, '鎧が止めた', '#d8dde2'); log(a, how + ' → ' + d.name + 'の' + LOC[loc] + 'を鎧が止めた', 'def'); checkFall(d, a); return; }
   if (d.w[loc] >= 2 && sev >= 2) sev = 3;
   d.w[loc] = Math.max(d.w[loc], sev);
   d.stats.took++;
-  S.fx.push({ x: d.x, y: d.y, t: S.t });
+  S.fx.push({ x: d.x, y: d.y, t: S.t }); vfx('blood', d, a, sev);
   d.fear = Math.min(1.6, d.fear + [0, 0.05, 0.15, 0.3][sev] * (units[d.unit].free ? 0.5 : 1) + (side === 'rear' ? 0.1 : 0)); // 一騎打ちで覚悟を決めた者は、傷くらいでは引かない
   S.tally[['', 'light', 'deep', 'crit'][sev]]++;
   if (sev === 1) { d.bal -= 0.2; if (loc === 'head') { d.act = 'stagger'; d.actT = 0.3; } }
@@ -539,7 +539,7 @@ function wound(d, a, loc, v, side, how) {
 function checkFall(s, by) {
   if ((s.state === 'ok' || s.state === 'flee') && s.bal <= 0) {
     s.prev = s.state; s.state = 'fallen'; s.act = null; s.fallT = between(1.5, 3) * (1 + 2 * legW(s));
-    S.tally.fall++; pop(s, '倒れた', '#ffb36b'); log(null, s.name + 'が倒れた', 'bad');
+    S.tally.fall++; vfx('dust', s, null, 1.2); pop(s, '倒れた', '#ffb36b'); log(null, s.name + 'が倒れた', 'bad');
   }
 }
 function down(d, a, loc, how) {
@@ -551,7 +551,7 @@ function chargeHit(r, d) {
   r.impacted = true;
   var from = Math.abs(angDiff(d.face, Math.atan2(r.y - d.y, r.x - d.x)));
   if (d.type === 'spear' && from < 0.9 && d.state === 'ok' && rnd() < 0.55) { r.vx *= 0.2; r.vy *= 0.2; wound(r, d, 'torso', between(0.9, 1.8) - r.armor * 0.6, 'front', '槍ぶすま'); r.bal -= 0.6; checkFall(r, d); return; }
-  d.bal -= 0.75; push(d, r, 1.2); d.fear = Math.min(1.6, d.fear + 0.25);
+  vfx('dust', d, null, 1.6); d.bal -= 0.75; push(d, r, 1.2); d.fear = Math.min(1.6, d.fear + 0.25);
   wound(d, r, rnd() < 0.5 ? 'torso' : 'head', between(0.5, 1.6) * (from > 1.05 ? 1.3 : 1) - d.armor * 0.6, from > 1.9 ? 'rear' : from > 1.05 ? 'flank' : 'front', '馬の突き当たり');
   checkFall(d, r);
   r.vx *= 0.45; r.vy *= 0.45;
@@ -563,7 +563,7 @@ function kill(d, a, loc, coup) {
     if (coup) log(a, 'とどめ → ' + d.name + 'は息絶えた', 'bad');
     else if (S.scene === 'battle' && a.kills === 3) feed(a.name + '(' + a.age + '・' + (a.vet ? '古参' : '新兵') + ')が3人目を倒した', '');
   }
-  if (coup) pop(d, 'とどめ', '#ff5a3c');
+  if (coup) { pop(d, 'とどめ', '#ff5a3c'); vfx('blood', d, a, 2); }
   near(d.x, d.y, 5, function (o) { if (o.side === d.side && o.state === 'ok') o.fear = Math.min(1.6, o.fear + 0.03 * (1 - 0.45 * o.courage)); });
   if (d.officer) {
     feed('隊長の' + d.name + 'が討たれた!' + (d.side === 'blue' ? '青' : '赤') + 'の隊に動揺が走る', 'bad');
@@ -580,6 +580,7 @@ function flee(s) {
   else if (s.vet && S.t - S.lastVetFeed > 4) { S.lastVetFeed = S.t; feed('古参の' + s.name + '(' + s.age + ')までが背を向けた', 'bad'); }
 }
 function step() {
+  for (var i = 0; i < soldiers.length; i++) { var o = soldiers[i]; o.px = o.x; o.py = o.y; o.pf = o.face; }
   S.t += DT;
   if (S.scene === 'battle' && !S.cavGo && S.t >= 40) startCav(true);
   stepUnits(); stepSoldiers();
@@ -600,20 +601,15 @@ function resize() {
   cv.style.top = S.top + 'px'; cv.style.width = S.cw + 'px'; cv.style.height = S.ch + 'px';
   cv.width = S.cw * S.dpr; cv.height = S.ch * S.dpr;
   document.getElementById('count').style.top = (S.top + 8) + 'px';
+  var fd = document.getElementById('feed'), narrow = innerWidth <= 680; // 狭い画面では、できごとを左上に出して札と重ねない
+  fd.style.top = narrow ? (S.top + 8) + 'px' : 'auto'; fd.style.bottom = narrow ? 'auto' : '12px'; fd.style.left = narrow ? '10px' : 'auto';
 }
 function fit() {
   if (S.scene === 'battle') { var s = Math.min(S.cw / W, S.ch / H) * 1.02; S.view.s = s; S.view.ox = (S.cw - W * s) / 2; S.view.oy = (S.ch - H * s) / 2; return; }
-  S.view.s = Math.min(S.cw, S.ch) / 15; S.view.ox = S.cw / 2 - 70 * S.view.s; S.view.oy = S.ch / 2 - 49.5 * S.view.s;
+  S.view.s = Math.min(S.cw, S.ch) / 7; S.view.ox = S.cw / 2 - 70 * S.view.s; S.view.oy = S.ch / 2 - 49.5 * S.view.s; S.follow = true;
 }
 function sx(x) { return x * S.view.s + S.view.ox; }
 function sy(y) { return y * S.view.s + S.view.oy; }
-var grass = null;
-function makeGrass() {
-  var c = document.createElement('canvas'); c.width = 560; c.height = 400; var cg = c.getContext('2d'), r = rng(7);
-  cg.fillStyle = '#9aac6c'; cg.fillRect(0, 0, 560, 400);
-  for (var i = 0; i < 9000; i++) { cg.fillStyle = r() < 0.5 ? 'rgba(70,95,45,0.10)' : 'rgba(210,215,150,0.10)'; cg.fillRect(r() * 560, r() * 400, 1 + r() * 4, 1 + r() * 2); }
-  return c;
-}
 function colorOf(s) {
   if (S.col === 'fear') { var k = clamp(s.fear / Math.max(0.3, s.courage + 0.3 * s.disc), 0, 1); return 'rgb(245,' + Math.round(240 - 190 * k) + ',' + Math.round(225 - 200 * k) + ')'; }
   if (S.col === 'stam') { var m = clamp(s.stam, 0, 1); return 'rgb(' + Math.round(240 - 200 * m) + ',' + Math.round(150 + 60 * m) + ',' + Math.round(80 + 160 * m) + ')'; }
@@ -621,84 +617,439 @@ function colorOf(s) {
   if (s.state === 'flee') return s.side === 'blue' ? '#a9c1ef' : '#f3b3a6';
   return s.side === 'blue' ? '#2d5fb4' : '#b83d2c';
 }
-function drawSoldier(o, s) {
-  var x = sx(o.x), y = sy(o.y), r = Math.max(1.4, (o.mounted ? 0.75 : 0.34) * s), col = colorOf(o), detail = s > 9;
-  if (o.state === 'fallen') {
-    // 倒れている(生きている):横たわった姿
-    g.save(); g.translate(x, y); g.rotate(o.face + 1.3); g.fillStyle = col; g.globalAlpha = 0.85;
-    g.beginPath(); g.ellipse(0, 0, r * 1.5, r * 0.65, 0, 0, 6.3); g.fill(); g.globalAlpha = 1;
-    g.strokeStyle = 'rgba(255,180,100,' + (0.5 + 0.4 * Math.sin(S.t * 8)) + ')'; g.lineWidth = 2; g.stroke(); g.restore();
-    return;
+/* --- 姿と動き:兵は上から見た人の形で描く(足・胴・腕・盾・武器・兜)。光は左上から --- */
+var DPM = 10, tile = null, macro = null, decal = null, dctx = null, tNow = 0;
+function makeGround() {
+  var N = 256, c = document.createElement('canvas'); c.width = c.height = N; var cg = c.getContext('2d'), r = rng(11);
+  cg.fillStyle = '#8b9e5d'; cg.fillRect(0, 0, N, N);
+  function wrap(fn) { for (var dx = -N; dx <= N; dx += N) for (var dy = -N; dy <= N; dy += N) fn(dx, dy); }
+  for (var i = 0; i < 70; i++) (function () {
+    var x = r() * N, y = r() * N, rad = 6 + r() * 26, col = r() < 0.5 ? 'rgba(96,122,58,0.13)' : 'rgba(178,182,112,0.11)';
+    wrap(function (dx, dy) { cg.fillStyle = col; cg.beginPath(); cg.arc(x + dx, y + dy, rad, 0, 6.3); cg.fill(); });
+  })();
+  var bl = ['#6c8546', '#7b964f', '#a2b36c', '#5b743e', '#b6c07f', '#8aa257'];
+  cg.lineCap = 'round';
+  for (var j = 0; j < 3200; j++) (function () {
+    var x = r() * N, y = r() * N, a = r() * 6.3, l = 2 + r() * 5, col = bl[Math.floor(r() * bl.length)], w = 0.8 + r() * 0.9;
+    wrap(function (dx, dy) { if (x + dx < -8 || x + dx > N + 8 || y + dy < -8 || y + dy > N + 8) return; cg.strokeStyle = col; cg.lineWidth = w; cg.beginPath(); cg.moveTo(x + dx, y + dy); cg.lineTo(x + dx + Math.cos(a) * l, y + dy + Math.sin(a) * l); cg.stroke(); });
+  })();
+  for (var k = 0; k < 30; k++) { cg.fillStyle = r() < 0.6 ? '#efe7b0' : '#f4f1e8'; cg.beginPath(); cg.arc(r() * N, r() * N, 0.9 + r() * 0.8, 0, 6.3); cg.fill(); }
+  tile = cg.createPattern ? g.createPattern(c, 'repeat') : null;
+  var m = document.createElement('canvas'); m.width = 70; m.height = 50; var mg = m.getContext('2d'), r2 = rng(5);
+  for (var q = 0; q < 260; q++) { mg.fillStyle = r2() < 0.55 ? 'rgba(60,80,30,0.16)' : 'rgba(205,195,120,0.16)'; mg.beginPath(); mg.arc(r2() * 70, r2() * 50, 1 + r2() * 5, 0, 6.3); mg.fill(); }
+  macro = m;
+}
+function clearDecal() {
+  if (!decal) { decal = document.createElement('canvas'); decal.width = W * DPM; decal.height = H * DPM; dctx = decal.getContext('2d'); }
+  dctx.clearRect(0, 0, decal.width, decal.height);
+}
+function stain(x, y, r, col, n) {
+  if (!dctx) clearDecal();
+  dctx.fillStyle = col; n = n || 3;
+  for (var i = 0; i < n; i++) { var a = Math.random() * 6.3, d = Math.random() * r * 0.6; dctx.beginPath(); dctx.ellipse((x + Math.cos(a) * d) * DPM, (y + Math.sin(a) * d) * DPM, r * (0.5 + Math.random() * 0.5) * DPM, r * (0.35 + Math.random() * 0.45) * DPM, Math.random() * 3, 0, 6.3); dctx.fill(); }
+}
+/* できごとの見た目(血しぶき・火花・盾の衝撃・土煙)。勝ち負けの計算には使わない乱数で作る */
+function vfx(kind, d, a, n) {
+  var L = S.vfx; if (!L) return;
+  var R = Math.random, ang = a ? Math.atan2(d.y - a.y, d.x - a.x) : d.face + Math.PI, t0 = S.t, c = Math.cos(ang), s = Math.sin(ang), i;
+  if (kind === 'blood') {
+    var hx = d.x - c * 0.12, hy = d.y - s * 0.12, cnt = [2, 5, 10, 16][n] >> (S.scene === 'battle' ? 1 : 0);
+    for (i = 0; i < cnt; i++) { var aa = ang + (R() - 0.5) * 1.4, sp = 1 + R() * (2 + n * 1.3); L.push({ k: 'drop', x: hx, y: hy, vx: Math.cos(aa) * sp, vy: Math.sin(aa) * sp, t0: t0, life: 0.1 + R() * 0.28, r: 0.02 + R() * 0.02 * n }); }
+    if (n >= 2) stain(d.x + c * 0.35, d.y + s * 0.35, 0.1 + 0.07 * n, 'rgba(105,12,8,0.42)', 4);
+  } else if (kind === 'block') {
+    var fx = Math.cos(d.face), fy = Math.sin(d.face), bx = d.x + fx * 0.42 + fy * 0.08, by = d.y + fy * 0.42 - fx * 0.08;
+    L.push({ k: 'ring', x: bx, y: by, t0: t0, r: n ? 0.6 : 0.4, life: 0.22 });
+    for (i = 0; i < (n ? 7 : 4); i++) { var a2 = d.face + Math.PI + (R() - 0.5) * 2.2 + Math.PI, v2 = 1 + R() * 2.5; L.push({ k: 'chip', x: bx, y: by, vx: Math.cos(a2) * v2 * 0.6 - c * v2 * 0.3, vy: Math.sin(a2) * v2 * 0.6 - s * v2 * 0.3, t0: t0, life: 0.2 + R() * 0.2, r: 0.03 }); }
+  } else if (kind === 'spark') {
+    var dd = n || 0.6; L.push({ k: 'spark', x: d.x - c * dd, y: d.y - s * dd, t0: t0, a: R() * 6, life: 0.16, n: dd > 0.3 ? 10 : 6 });
+  } else if (kind === 'dust') {
+    for (i = 0; i < 3 + 2 * (n || 1); i++) L.push({ k: 'dust', x: d.x + (R() - 0.5) * 0.7 * (n || 1), y: d.y + (R() - 0.5) * 0.7 * (n || 1), t0: t0 + R() * 0.08, r: 0.25 + R() * 0.3 * (n || 1), life: 0.6 + R() * 0.5 });
   }
-  g.save(); g.translate(x, y); g.rotate(o.face);
-  if (o.act === 'stagger' || o.bal < 0.4) g.rotate(Math.sin(S.t * (o.act === 'stagger' ? 40 : 14)) * (o.act === 'stagger' ? 0.25 : 0.12));
-  g.fillStyle = col;
-  if (o.mounted) { g.beginPath(); g.ellipse(0, 0, r * 1.5, r * 0.7, 0, 0, 6.3); g.fill(); }
-  else { g.beginPath(); g.arc(0, 0, r, 0, 6.3); g.fill(); }
-  if (detail && o.state === 'ok' && !o.disarmed) {
-    // 武器(右手):溜め=引く、打ち込み=伸ばす
-    var reach = TYPES[o.type].reach * s, ang = 0, len = reach * 0.75;
-    if (o.act === 'wind') { var k = 1 - o.actT / Math.max(0.01, o.actTotal); ang = o.move === 'cut' || o.move === 'ride' ? -0.9 * k : o.move === 'sweep' ? 1.0 * k : 0.15; len = reach * (0.75 - 0.35 * k); }
-    if (o.strikeFlash > 0) { ang = o.move === 'sweep' ? -0.5 : 0; len = reach; }
-    if (o.act === 'recover') len = reach * 0.6;
-    g.strokeStyle = o.strikeFlash > 0 ? '#fff6d8' : 'rgba(35,32,26,0.85)'; g.lineWidth = Math.max(1, (o.type === 'spear' ? 0.07 : 0.1) * s); g.lineCap = 'round';
-    g.save(); g.translate(r * 0.25, r * 0.75); g.rotate(ang); g.beginPath(); g.moveTo(0, 0); g.lineTo(len, 0); g.stroke();
-    if (o.parryFlash > 0) { g.fillStyle = 'rgba(255,245,200,0.95)'; for (var i = 0; i < 6; i++) { var a = i * 1.05 + S.t * 20; g.fillRect(len + Math.cos(a) * 0.25 * s - 1.5, Math.sin(a) * 0.25 * s - 1.5, 3, 3); } }
-    g.restore();
-    // 盾(左腕)。受けているときは前へ出す
-    if (o.shield > 0) {
-      var up = (o.defUntil > S.t || o.act === 'guard') ? 1 : 0;
-      g.strokeStyle = o.shieldFlash > 0 ? '#ffffff' : '#7a5a34'; g.lineWidth = Math.max(1.5, 0.16 * s);
-      g.beginPath(); g.arc(up ? r * 0.25 : 0, 0, r * 1.25, -1.75 + up * 0.5, -0.35 + up * 0.25); g.stroke();
-      if (o.shieldFlash > 0) { g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = Math.max(3, 0.3 * s); g.beginPath(); g.arc(r * 0.25, 0, r * 1.5, -1.4, -0.1); g.stroke(); }
+  if (L.length > 700) L.splice(0, L.length - 700);
+}
+
+var PAL = { blue: { tunic: [46, 92, 166], shield: '#2a5699', paint: '#ece4c8' }, red: { tunic: [170, 56, 40], shield: '#a4342a', paint: '#e3b448' } };
+var SKIN = ['#e2b28c', '#d49f78', '#c58f67', '#b37c56', '#e8be9a'], HAIR = ['#2b2118', '#3d2c1e', '#5a4128', '#1d1915', '#6b5233', '#7a6a55'];
+var PANTS = ['#4a3f31', '#3b3a33', '#5a4a36', '#463a2e', '#5c5649'], HORSE = [['#6b4528', '#3e2716'], ['#4a3020', '#2a1a10'], ['#8a5a34', '#4e311b'], ['#2e241d', '#151009'], ['#9b9184', '#5c554c'], ['#c7bcab', '#7e7466']];
+function rgbS(a, k, add) { return 'rgb(' + a.map(function (v) { return clamp(Math.round(v * k + (add || 0)), 0, 255); }).join(',') + ')'; }
+function look(o) {
+  if (o.look) return o.look;
+  var r = rng(o.id * 7919 + S.seed * 13 + 1), P = PAL[o.side], j = (r() - 0.5) * 28, tc = P.tunic.map(function (v) { return v + j; }), hs = HORSE[Math.floor(r() * HORSE.length)];
+  o.look = {
+    tunic: rgbS(tc, 1), dark: rgbS(tc, 0.6), light: rgbS(tc, 1.15, 25), skin: SKIN[Math.floor(r() * SKIN.length)], hair: HAIR[Math.floor(r() * HAIR.length)], pants: PANTS[Math.floor(r() * PANTS.length)],
+    helm: o.helm > 0.55 ? 'iron' : o.helm > 0.42 ? 'cap' : 'none', mail: o.armor > 0.48, pat: Math.floor(r() * 4), shield: P.shield, paint: P.paint,
+    R: o.type === 'spear' ? 0.34 : o.type === 'cav' ? 0.3 : 0.4, horse: hs[0], horseD: hs[1], jit: (r() - 0.5) * 0.09, ph: r() * 6.3
+  };
+  return o.look;
+}
+function ell(x, y, rx, ry, rot) { g.beginPath(); g.ellipse(x, y, rx, ry, rot || 0, 0, 6.2832); }
+function at(px, py, a, k) { var c = Math.cos(a) * k * S.dpr, s = Math.sin(a) * k * S.dpr; g.setTransform(c, s, -s, c, px * S.dpr, py * S.dpr); }
+function line(x1, y1, x2, y2) { g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); }
+
+/* 構え:武器の手の位置(hx,hy)・武器の向き(wa)・盾の位置(sp 0=脇 1=正面 -1=背中)・前のめり(lean) */
+var GUARD = { sword: { hx: 0.2, hy: 0.21, wa: -0.5, sp: 0.45 }, spear: { hx: 0.14, hy: 0.2, wa: -0.04, sp: 0.35 }, cav: { hx: 0.15, hy: 0.24, wa: -0.25, sp: 0.4 } };
+function wkind(o) { return o.type === 'spear' ? 'spear' : o.type === 'cav' ? 'cav' : 'sword'; }
+function poseOf(o, v, L) {
+  var K = wkind(o), G = GUARD[K], p = { hx: G.hx, hy: G.hy, wa: G.wa + L.jit, sp: G.sp, lean: 0, rate: 8 };
+  var thrusty = K === 'spear' || o.move === 'thrust' || o.move === 'stab' || o.move === 'high' || o.move === 'low';
+  var calm = !o.engaged && o.act == null;
+  if (calm) { p.hx += Math.sin(tNow * 1.7 + L.ph) * 0.015; p.wa += Math.sin(tNow * 1.1 + L.ph) * 0.04; }
+  if (o.state === 'flee') { p.sp = -1; p.wa = 1.0; p.hx = 0.02; p.hy = 0.27; p.lean = 0.08; p.rate = 6; return p; }
+  if (o.act === 'wind') {
+    var k = clamp(1 - o.actT / Math.max(0.01, o.actTotal), 0, 1); p.rate = 11;
+    if (o.move === 'bash') { p.sp = 0.25; p.lean = -0.07 * k; }
+    else if (o.move === 'feint') { p.hx = G.hx + 0.14 * k; p.wa = G.wa * 0.4; p.lean = 0.04 * k; }
+    else if (thrusty) { p.hx = G.hx - (K === 'spear' ? 0.32 : 0.22) * k; p.wa = K === 'spear' ? -0.02 : -0.12; p.lean = -0.05 * k; if (o.move === 'high') p.hy = 0.15; if (o.move === 'low') p.wa += 0.1; }
+    else if (o.move === 'sweep') { p.hx = 0.05; p.hy = 0.3; p.wa = 0.4 + 1.3 * k; p.lean = -0.04 * k; }
+    else { p.hx = 0.07; p.hy = 0.26; p.wa = -0.45 + 2.6 * k; p.lean = -0.06 * k; }
+  } else if (o.strikeFlash > 0) {
+    p.rate = 48;
+    if (o.move === 'bash') { p.sp = 1.7; p.lean = 0.2; }
+    else if (thrusty || o.move === 'feint') { p.hx = G.hx + (K === 'spear' ? 0.46 : 0.36); p.hy = 0.13; p.wa = K === 'spear' ? -0.04 : -0.08; p.lean = 0.15; }
+    else if (o.move === 'sweep') { p.hx = 0.3; p.hy = -0.02; p.wa = -1.45; p.lean = 0.1; }
+    else { p.hx = 0.36; p.hy = 0.06; p.wa = -0.95; p.lean = 0.14; }
+  } else if (o.act === 'recover') p.rate = 6;
+  if (o.defUntil > S.t && o.act !== 'wind') {
+    p.sp = 1; p.lean = -0.04; p.rate = Math.max(p.rate, 26);
+    if (o.parryFlash > 0) { p.wa = -1.2; p.hx = 0.32; p.hy = 0.03; }
+  } else if (o.act === 'guard') p.sp = 0.62;
+  if (o.act === 'stagger') { p.wa = G.wa + Math.sin(tNow * 23 + o.id) * 0.7; p.sp = 0.1; p.lean = -0.13; p.hy = 0.3; p.rate = 20; }
+  else if (o.bal < 0.4 && o.state === 'ok') p.lean += Math.sin(tNow * 9 + o.id) * 0.05 - 0.04;
+  if (o.flash > 0) { p.lean -= 0.12; p.rate = Math.max(p.rate, 30); }
+  if (o.type === 'spear' && o.rank >= 2 && !o.engaged && o.state === 'ok') p.raise = 1;
+  return p;
+}
+
+function vis(o, dtv, al) {
+  var L = look(o), v = o.v, px = o.px == null ? o.x : o.px, py = o.py == null ? o.y : o.py;
+  var x = px + (o.x - px) * al, y = py + (o.y - py) * al;
+  if (!v) {
+    var G = GUARD[wkind(o)];
+    v = o.v = { x: x, y: y, f: o.face, hx: G.hx, hy: G.hy, wa: G.wa, sp: G.sp, lean: 0, raise: 0, gait: L.ph, mv: 0, fallK: 0, fallDir: o.face + Math.PI, st: o.state, deadT: 0, walk: 0, hadShield: o.shield > 0, armed: !o.disarmed };
+  }
+  var moved = Math.hypot(x - v.x, y - v.y);
+  if (moved > 3) moved = 0; // 場面の入れ替え
+  v.x = x; v.y = y;
+  if (dtv > 0) {
+    var spd = moved / dtv, ref = o.mounted ? 3 : 1.1;
+    v.mv += (clamp(spd / ref, 0, 1.4) - v.mv) * (1 - Math.exp(-8 * dtv));
+    v.gait += moved / (o.mounted ? 1.5 : 0.62) * Math.PI;
+    v.walk += moved;
+    if (v.walk > (o.mounted ? 0.7 : 0.6) * (0.6 + Math.random() * 0.8) && alive(o)) { v.walk = 0; stain(x + (Math.random() - 0.5) * 0.4, y + (Math.random() - 0.5) * 0.4, o.mounted ? 0.32 : 0.2, o.mounted ? 'rgba(78,60,38,0.07)' : 'rgba(84,66,42,0.045)', 1); }
+    if (o.bleed > 0 && alive(o) && Math.random() < dtv * o.bleed * 2) stain(x + (Math.random() - 0.5) * 0.3, y + (Math.random() - 0.5) * 0.3, 0.05, 'rgba(110,14,10,0.55)', 1);
+  }
+  // 向き:なめらかに回る
+  var tf = o.face;
+  if (o.pf != null) tf = o.pf + angDiff(o.pf, o.face) * al;
+  v.f += angDiff(v.f, tf) * (dtv > 0 ? 1 - Math.exp(-(o.state === 'flee' ? 9 : 13) * dtv) : 0);
+  // 状態の変わり目:倒れる向き、落とした武器と盾
+  if (o.state !== v.st) {
+    var lying = o.state === 'fallen' || o.state === 'dead' || o.state === 'down';
+    if (lying && v.st !== 'fallen' && v.st !== 'down') {
+      var k = o.killedBy != null ? soldiers[o.killedBy] : null;
+      v.fallDir = (k ? Math.atan2(o.y - k.y, o.x - k.x) : o.face + Math.PI) + (Math.random() - 0.5) * 1.1;
     }
-  } else if (s > 3 && o.state === 'ok') {
-    var len2 = o.type === 'spear' ? 2.6 * s : o.mounted ? 1.4 * s : 0.9 * s;
-    g.strokeStyle = o.strikeFlash > 0 ? 'rgba(255,246,216,0.9)' : 'rgba(30,30,25,0.42)'; g.lineWidth = Math.max(0.8, 0.06 * s); g.beginPath(); g.moveTo(r * 0.6, r * 0.5); g.lineTo(r * 0.6 + len2, r * 0.5); g.stroke();
+    if ((o.state === 'dead' || o.state === 'down') && !v.deadT) {
+      v.deadT = S.t;
+      var sd = v.fallDir + Math.PI / 2;
+      if (v.armed && !o.disarmed) { v.armed = false; drop(o, wkind(o), x + Math.cos(sd) * 0.55 + (Math.random() - 0.5) * 0.4, y + Math.sin(sd) * 0.55 + (Math.random() - 0.5) * 0.4); }
+      if (v.hadShield && o.shield > 0) { v.hadShield = false; drop(o, 'shield', x - Math.cos(sd) * 0.5, y - Math.sin(sd) * 0.5); }
+    }
+    v.st = o.state;
   }
-  if (o.flash > 0) { g.strokeStyle = 'rgba(255,90,60,0.95)'; g.lineWidth = 2; g.beginPath(); g.arc(0, 0, r + 1.5, 0, 6.3); g.stroke(); }
+  if (o.disarmed && v.armed) { v.armed = false; var a1 = o.face + 0.9 + Math.random(); drop(o, wkind(o), x + Math.cos(a1) * 0.9, y + Math.sin(a1) * 0.9); }
+  if (o.shield <= 0 && v.hadShield) { v.hadShield = false; var a2 = o.face - 0.9 - Math.random(); drop(o, 'shield', x + Math.cos(a2) * 0.8, y + Math.sin(a2) * 0.8); }
+  var down = o.state === 'fallen' || o.state === 'dead' || o.state === 'down';
+  if (dtv > 0) v.fallK += ((down ? 1 : 0) - v.fallK) * (1 - Math.exp(-(down ? 8 : 3.5) * dtv));
+  if (!down && o.state !== 'gone') {
+    var p = poseOf(o, v, L), e = dtv > 0 ? 1 - Math.exp(-p.rate * dtv) : 0;
+    v.hx += (p.hx - v.hx) * e; v.hy += (p.hy - v.hy) * e; v.wa += (p.wa - v.wa) * e; v.sp += (p.sp - v.sp) * e; v.lean += (p.lean - v.lean) * e;
+    v.raise += ((p.raise || 0) - v.raise) * (dtv > 0 ? 1 - Math.exp(-3 * dtv) : 0);
+  }
+  return v;
+}
+function drop(o, kind, x, y) { S.items.push({ x: x, y: y, a: Math.random() * 6.3, kind: kind, look: look(o), t: S.t }); }
+
+/* 盾:縁を傾けて持つので、上からは細い楕円に見える。地面に落ちた盾は丸く見える */
+function paintShield(rx, ry, L, lod) {
+  g.fillStyle = L.shield; ell(0, 0, rx, ry); g.fill();
+  if (lod > 2 || (lod > 1 && rx === ry)) {
+    g.save(); ell(0, 0, rx, ry); g.clip(); g.fillStyle = L.paint; g.strokeStyle = L.paint; g.lineWidth = Math.min(rx, ry) * 0.22;
+    if (L.pat === 0) { ell(0, 0, rx * 0.72, ry * 0.72); g.stroke(); }
+    else if (L.pat === 1) { line(-rx, 0, rx, 0); line(0, -ry, 0, ry); }
+    else if (L.pat === 2) { g.fillRect(-rx, -ry, rx * 2, ry); }
+    else { for (var i = 0; i < 4; i++) { var a = i * Math.PI / 4; line(-Math.cos(a) * rx, -Math.sin(a) * ry, Math.cos(a) * rx, Math.sin(a) * ry); } }
+    g.restore();
+    g.strokeStyle = '#3b2b1b'; g.lineWidth = Math.min(rx, ry) * 0.16 + 0.01; ell(0, 0, rx, ry); g.stroke();
+    g.fillStyle = '#c3c9cc'; ell(0, 0, Math.min(rx, ry) * 0.42 + 0.01, Math.min(rx, ry) * 0.42 * ry / Math.max(rx, ry) + 0.02); g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.6)'; ell(-0.01, -0.012, Math.min(rx, ry) * 0.15, Math.min(rx, ry) * 0.15); g.fill();
+  } else if (lod > 1) { g.fillStyle = L.paint; ell(0, 0, rx * 0.45, ry * 0.2); g.fill(); g.fillStyle = '#c3c9cc'; ell(0, 0, rx * 0.4, rx * 0.5); g.fill(); }
+}
+function shieldAt(v, L) {
+  var sp = v.sp;
+  if (sp < -0.4) return { x: -0.2 + v.lean, y: 0.02, a: Math.PI };
+  var t = clamp(sp, 0, 1), ex = Math.max(0, sp - 1);
+  return { x: 0.12 + 0.22 * t + 0.32 * ex + v.lean, y: -0.3 + 0.25 * t, a: -0.8 * (1 - t) };
+}
+function drawShield(v, L, lod, flash) {
+  var p = shieldAt(v, L); g.save(); g.translate(p.x, p.y); g.rotate(p.a);
+  g.fillStyle = '#4a3420'; ell(-0.03, 0, 0.1, L.R); g.fill();
+  paintShield(0.1, L.R, L, lod);
+  if (flash > 0) { g.fillStyle = 'rgba(255,255,255,' + clamp(flash * 3, 0, 0.8) + ')'; ell(0, 0, 0.11, L.R + 0.02); g.fill(); }
+  g.restore(); return p;
+}
+function drawWeapon(o, v, L, lod, raise) {
+  var K = wkind(o);
+  g.save(); g.translate(v.hx, v.hy); g.rotate(v.wa);
+  if (K === 'spear') {
+    var f = 1 - 0.62 * raise; g.scale(f, 1);
+    g.strokeStyle = '#86653f'; g.lineWidth = 0.036; line(-0.85, 0, 1.95, 0);
+    if (lod > 1) { g.strokeStyle = 'rgba(255,240,200,0.25)'; g.lineWidth = 0.012; line(-0.8, -0.008, 1.9, -0.008); }
+    g.fillStyle = '#cdd3d6'; g.beginPath(); g.moveTo(1.9, -0.038); g.lineTo(2.24, 0); g.lineTo(1.9, 0.038); g.lineTo(1.84, 0); g.closePath(); g.fill();
+    if (lod > 1) { g.strokeStyle = '#6a7378'; g.lineWidth = 0.01; g.stroke(); g.fillStyle = '#555'; g.fillRect(1.82, -0.022, 0.05, 0.044); g.fillRect(-0.9, -0.02, 0.07, 0.04); }
+  } else {
+    var bl = K === 'cav' ? 0.92 : 0.8;
+    if (lod > 1) { g.strokeStyle = '#3a2c1c'; g.lineWidth = 0.034; line(-0.09, 0, 0.04, 0); g.fillStyle = '#b48d3c'; ell(-0.1, 0, 0.026, 0.026); g.fill(); }
+    g.fillStyle = '#dde3e6'; g.beginPath(); g.moveTo(0.06, -0.024); g.lineTo(bl, -0.014); g.lineTo(bl + 0.08, 0); g.lineTo(bl, 0.014); g.lineTo(0.06, 0.024); g.closePath(); g.fill();
+    if (lod > 1) { g.strokeStyle = '#6c777c'; g.lineWidth = 0.008; g.stroke(); g.strokeStyle = 'rgba(90,100,105,0.6)'; g.lineWidth = 0.01; line(0.1, 0, bl - 0.05, 0); g.strokeStyle = '#6b552e'; g.lineWidth = 0.028; g.lineCap = 'round'; line(0.05, -0.085, 0.05, 0.085); }
+  }
   g.restore();
-  if (o.officer) { g.fillStyle = '#e3b234'; g.beginPath(); g.moveTo(x, y - r - 9); g.lineTo(x + 8, y - r - 6); g.lineTo(x, y - r - 3); g.closePath(); g.fill(); g.strokeStyle = '#1f2622'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(x, y - r); g.lineTo(x, y - r - 10); g.stroke(); }
-  if (detail && o.state === 'ok' && S.scene !== 'battle') {
-    // 体勢(だいだい)と息(青)を体の横に縦の棒で
-    var bh = 1.1 * s, bx = o.side === 'blue' ? x + r + 0.5 * s : x - r - 0.5 * s - 10, by = y - bh / 2;
-    g.fillStyle = 'rgba(20,20,20,0.5)'; g.fillRect(bx, by, 4, bh); g.fillRect(bx + 6, by, 4, bh);
-    var h1 = bh * clamp(o.bal, 0, 1), h2 = bh * clamp(o.stam, 0, 1);
-    g.fillStyle = o.bal < 0.4 ? '#ff7a3c' : '#e8b04a'; g.fillRect(bx, by + bh - h1, 4, h1);
-    g.fillStyle = '#7fb6ff'; g.fillRect(bx + 6, by + bh - h2, 4, h2);
+}
+function drawHead(o, v, L, lod, hl, x0) {
+  var hx = x0;
+  if (L.helm === 'iron') {
+    g.fillStyle = '#626a6e'; ell(hx, 0, 0.115, 0.112); g.fill();
+    if (lod > 2) { g.fillStyle = '#aeb6ba'; ell(hx + hl.x * 0.6, hl.y * 0.6, 0.062, 0.058); g.fill(); g.fillStyle = 'rgba(255,255,255,0.7)'; ell(hx + hl.x * 0.9, hl.y * 0.9, 0.022, 0.02); g.fill(); g.strokeStyle = '#3f4548'; g.lineWidth = 0.018; ell(hx, 0, 0.115, 0.112); g.stroke(); g.lineWidth = 0.022; line(hx + 0.08, 0, hx + 0.15, 0); }
+  } else if (L.helm === 'cap') {
+    g.fillStyle = '#6b4f31'; ell(hx, 0, 0.11, 0.108); g.fill();
+    if (lod > 1) { g.fillStyle = '#8f7049'; ell(hx + hl.x * 0.5, hl.y * 0.5, 0.06, 0.055); g.fill(); g.strokeStyle = '#3e2c1a'; g.lineWidth = 0.02; ell(hx, 0, 0.11, 0.108); g.stroke(); }
+  } else {
+    g.fillStyle = L.skin; ell(hx + 0.035, 0, 0.09, 0.085); g.fill();
+    g.fillStyle = L.hair; ell(hx - 0.012, 0, 0.098, 0.1); g.fill();
+    if (lod > 1) { g.fillStyle = 'rgba(255,255,255,0.12)'; ell(hx + hl.x * 0.5, hl.y * 0.5, 0.04, 0.04); g.fill(); }
+  }
+  if (o.officer) { g.fillStyle = '#e1b23b'; ell(hx - 0.02, 0, 0.17, 0.034); g.fill(); g.strokeStyle = '#7a5c14'; g.lineWidth = 0.012; g.stroke(); }
+}
+function bodyColor(o, L) { return S.col === 'side' ? L.tunic : colorOf(o); }
+function drawMan(o, v, L, lod, hl, rider) {
+  var lean = v.lean, col = bodyColor(o, L), shieldUp = o.shield > 0;
+  if (lod > 1) {
+    g.fillStyle = L.pants;
+    if (rider) { ell(0.02, -0.27, 0.16, 0.06); g.fill(); ell(0.02, 0.27, 0.16, 0.06); g.fill(); }
+    else {
+      var st = Math.sin(v.gait) * 0.19 * Math.min(1, v.mv), stance = (1 - Math.min(1, v.mv)) * 0.12;
+      ell(st + stance, -0.1, 0.12, 0.068); g.fill(); ell(-st - stance * 0.8, 0.1, 0.12, 0.068); g.fill();
+      if (lod > 2) { g.fillStyle = 'rgba(0,0,0,0.25)'; ell(st + stance + 0.06, -0.1, 0.05, 0.05); g.fill(); ell(-st - stance * 0.8 + 0.06, 0.1, 0.05, 0.05); g.fill(); }
+    }
+  }
+  if (shieldUp && v.sp < -0.4) drawShield(v, L, lod, 0);
+  // 腕(盾の腕)
+  var sh = shieldUp ? shieldAt(v, L) : { x: 0.25 + lean, y: -0.26 };
+  if (lod > 1) { g.strokeStyle = L.dark; g.lineWidth = 0.085; g.lineCap = 'round'; line(0.02 + lean, -0.2, sh.x - 0.06, sh.y + 0.04); }
+  // 胴
+  if (L.mail) { g.fillStyle = '#8c9396'; ell(lean, 0, 0.155, 0.258); g.fill(); if (lod > 1) { g.fillStyle = 'rgba(255,255,255,0.18)'; ell(lean + hl.x * 0.5, hl.y * 0.9, 0.08, 0.13); g.fill(); } g.fillStyle = col; ell(lean + 0.005, 0, 0.135, 0.205); g.fill(); }
+  else { g.fillStyle = col; ell(lean, 0, 0.15, 0.25); g.fill(); }
+  if (lod > 1) {
+    if (lod > 2) { g.fillStyle = 'rgba(255,255,255,0.13)'; ell(lean + hl.x * 0.6, hl.y * 1.2, 0.07, 0.11); g.fill(); }
+    g.strokeStyle = 'rgba(0,0,0,0.38)'; g.lineWidth = 0.018; ell(lean, 0, L.mail ? 0.155 : 0.15, L.mail ? 0.258 : 0.25); g.stroke();
+  }
+  if (o.flash > 0) { g.fillStyle = 'rgba(255,70,40,' + clamp(o.flash * 3, 0, 0.7) + ')'; ell(lean, 0, 0.16, 0.26); g.fill(); }
+  // 武器の腕と武器
+  if (lod > 1) { g.strokeStyle = L.dark; g.lineWidth = 0.085; g.lineCap = 'round'; line(0.02 + lean, 0.2, v.hx, v.hy); }
+  if (v.armed && !o.disarmed) drawWeapon(o, v, L, lod, v.raise);
+  if (lod > 1) { g.fillStyle = L.skin; ell(v.hx, v.hy, 0.045, 0.045); g.fill(); }
+  if (shieldUp && v.sp >= -0.4) drawShield(v, L, lod, o.shieldFlash);
+  drawHead(o, v, L, lod, hl, lean * 0.7 + 0.03);
+  // 振りの軌跡
+  if (o.strikeFlash > 0 && lod > 1 && !o.disarmed) {
+    var al = clamp(o.strikeFlash / 0.12, 0, 1);
+    if (o.move === 'cut' || o.move === 'ride' || o.move === 'sweep') {
+      var a0 = o.move === 'sweep' ? 1.5 : 2.0, R1 = wkind(o) === 'cav' ? 1.0 : 0.88;
+      g.fillStyle = 'rgba(255,250,232,' + 0.32 * al + ')'; g.beginPath(); g.arc(v.hx, v.hy, R1, v.wa, a0); g.arc(v.hx, v.hy, 0.25, a0, v.wa, true); g.closePath(); g.fill();
+    } else if (o.move !== 'bash') {
+      var tip = wkind(o) === 'spear' ? 2.24 : 0.88; g.strokeStyle = 'rgba(255,250,232,' + 0.45 * al + ')'; g.lineWidth = 0.05;
+      line(v.hx + Math.cos(v.wa) * (tip - 0.5), v.hy + Math.sin(v.wa) * (tip - 0.5), v.hx + Math.cos(v.wa) * (tip + 0.15), v.hy + Math.sin(v.wa) * (tip + 0.15));
+    }
+  }
+  if (o.parryFlash > 0 && lod > 1) {
+    g.strokeStyle = 'rgba(255,240,190,' + clamp(o.parryFlash * 4, 0, 1) + ')'; g.lineWidth = 0.025;
+    var cx = v.hx + Math.cos(v.wa) * 0.5, cy = v.hy + Math.sin(v.wa) * 0.5;
+    for (var i = 0; i < 6; i++) { var a = i * 1.05 + tNow * 7; line(cx + Math.cos(a) * 0.06, cy + Math.sin(a) * 0.06, cx + Math.cos(a) * 0.2, cy + Math.sin(a) * 0.2); }
   }
 }
-function draw() {
-  var s = S.view.s;
+function drawHorse(o, v, L, lod) {
+  var gt = v.gait, mv = Math.min(1.2, v.mv), sw = Math.sin(gt), cw = Math.cos(gt);
+  if (lod > 1 && mv > 0.05) {
+    g.fillStyle = L.horseD; var st = 0.3 * mv;
+    ell(0.62 + sw * st, -0.22, 0.13, 0.05); g.fill(); ell(0.62 - sw * st, 0.22, 0.13, 0.05); g.fill();
+    ell(-0.55 + cw * st, -0.22, 0.13, 0.05); g.fill(); ell(-0.55 - cw * st, 0.22, 0.13, 0.05); g.fill();
+  }
+  g.strokeStyle = L.horseD; g.lineWidth = 0.1; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(-0.9, 0); g.quadraticCurveTo(-1.15, Math.sin(gt * 0.5) * 0.1 * mv, -1.32 - 0.1 * mv, Math.sin(gt * 0.5 + 1) * 0.14 * mv); g.stroke();
+  g.fillStyle = L.horse; ell(0, 0, 0.92, 0.29); g.fill(); ell(0.42, 0, 0.42, 0.3); g.fill(); ell(-0.5, 0, 0.45, 0.32); g.fill();
+  if (lod > 1) { g.fillStyle = 'rgba(255,255,255,0.12)'; ell(-0.1, -0.1, 0.6, 0.12); g.fill(); g.strokeStyle = 'rgba(0,0,0,0.3)'; g.lineWidth = 0.02; ell(0, 0, 0.94, 0.31); g.stroke(); }
+  g.fillStyle = bodyColor(o, L); ell(-0.08, 0, 0.36, 0.34); g.fill();
+  if (lod > 1) { g.strokeStyle = 'rgba(0,0,0,0.3)'; g.lineWidth = 0.02; g.stroke(); }
+  var hb = Math.sin(gt * 2) * 0.06 * mv;
+  g.save(); g.translate(0.78, 0); g.rotate(hb);
+  g.fillStyle = L.horse; ell(0.26, 0, 0.34, 0.13); g.fill(); ell(0.62, 0, 0.25, 0.1); g.fill();
+  g.fillStyle = L.horseD; ell(0.83, 0, 0.08, 0.075); g.fill();
+  if (lod > 1) { g.strokeStyle = L.horseD; g.lineWidth = 0.06; line(0.02, 0, 0.44, 0); ell(0.44, -0.07, 0.04, 0.022); g.fill(); ell(0.44, 0.07, 0.04, 0.022); g.fill(); }
+  g.restore();
+}
+function drawLying(o, v, L, lod, k, hl) {
+  g.scale(0.35 + 0.65 * k, 1);
+  var dead = o.state === 'dead', tw = o.state === 'down' ? Math.sin(tNow * 2.3 + o.id) * 0.05 : 0, col = bodyColor(o, L);
+  if (o.mounted) {
+    g.save(); g.translate(0, 0.75);
+    g.fillStyle = L.horseD; g.strokeStyle = L.horseD; g.lineWidth = 0.09; g.lineCap = 'round';
+    line(0.5, 0.25, 0.75, 0.75); line(0.3, 0.25, 0.4, 0.8); line(-0.5, 0.25, -0.7, 0.75); line(-0.6, 0.2, -0.35, 0.78);
+    g.fillStyle = L.horse; ell(0, 0, 0.95, 0.42); g.fill(); ell(1.15, -0.15, 0.4, 0.13, -0.35); g.fill(); ell(1.5, -0.3, 0.24, 0.1, -0.3); g.fill();
+    g.fillStyle = col; ell(-0.05, -0.05, 0.36, 0.3); g.fill();
+    g.restore();
+  }
+  g.strokeStyle = L.pants; g.lineWidth = 0.12; g.lineCap = 'round';
+  line(-0.12, -0.08, -0.7, -0.15); line(-0.12, 0.08, -0.66, 0.16 + tw);
+  if (lod > 1) { g.fillStyle = '#2e2418'; ell(-0.72, -0.15, 0.06, 0.06); g.fill(); ell(-0.68, 0.16 + tw, 0.06, 0.06); g.fill(); }
+  g.strokeStyle = L.dark; g.lineWidth = 0.085;
+  line(0.24, -0.18, 0.16, -0.5); line(0.24, 0.18, 0.4 + tw, 0.45);
+  if (lod > 1) { g.fillStyle = L.skin; ell(0.16, -0.5, 0.045, 0.045); g.fill(); ell(0.4 + tw, 0.45, 0.045, 0.045); g.fill(); }
+  if (L.mail) { g.fillStyle = '#8c9396'; ell(0.06, 0, 0.29, 0.21); g.fill(); g.fillStyle = col; ell(0.04, 0, 0.25, 0.17); g.fill(); }
+  else { g.fillStyle = col; ell(0.06, 0, 0.27, 0.2); g.fill(); }
+  if (lod > 1) { g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 0.018; ell(0.06, 0, L.mail ? 0.29 : 0.27, L.mail ? 0.21 : 0.2); g.stroke(); }
+  if (dead || o.state === 'down') { g.fillStyle = 'rgba(40,20,10,0.18)'; ell(0.06, 0, 0.27, 0.2); g.fill(); }
+  drawHead(o, v, L, lod, hl, 0.44);
+  if (o.state === 'fallen') {
+    if (o.shield > 0) { g.save(); g.translate(0.12, -0.36); g.rotate(-Math.PI / 2); paintShield(0.09, L.R, L, lod); g.restore(); }
+    if (!o.disarmed) { var sv = { hx: 0.38, hy: 0.45, wa: 0.2 }; drawWeapon(o, sv, L, lod, 0); }
+  }
+}
+function drawItem(it, s, lod) {
+  var x = sx(it.x), y = sy(it.y); if (x < -60 || y < -60 || x > S.cw + 60 || y > S.ch + 60) return;
+  at(x, y, it.a, s); var L = it.look;
+  if (it.kind === 'shield') { g.fillStyle = 'rgba(0,0,0,0.22)'; ell(0.04, 0.05, L.R, L.R); g.fill(); paintShield(L.R, L.R, L, lod); }
+  else { var o = { type: it.kind === 'spear' ? 'spear' : it.kind === 'cav' ? 'cav' : 'sword' }; drawWeapon(o, { hx: 0, hy: 0, wa: 0 }, L, lod, 0); }
+}
+function drawSel(o, v, s) {
+  var x = sx(v.x), y = sy(v.y), r = (o.mounted ? 1.3 : 0.62) * s + 3;
   g.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
-  g.fillStyle = '#2a332c'; g.fillRect(0, 0, S.cw, S.ch);
-  if (!grass) grass = makeGrass();
-  g.drawImage(grass, sx(0), sy(0), W * s, H * s);
-  soldiers.forEach(function (o) {
-    if (o.state !== 'dead' && o.state !== 'down') return;
-    var x = sx(o.x), y = sy(o.y), r = Math.max(1.2, 0.35 * s);
-    g.fillStyle = o.state === 'down' ? 'rgba(120,30,25,0.75)' : 'rgba(60,55,45,0.6)';
-    g.save(); g.translate(x, y); g.rotate(o.face + 1.2); g.fillRect(-r * 1.4, -r * 0.45, r * 2.8, r * 0.9); g.restore();
-  });
-  S.fx.forEach(function (f) { var age = S.t - f.t; if (age > 0.5) return; g.fillStyle = 'rgba(255,240,180,' + (1 - age * 2) + ')'; g.fillRect(sx(f.x) - 1.5, sy(f.y) - 1.5, 3, 3); });
-  // 狙いの線(近くで見るとき):溜めている間、誰を狙っているか
-  if (s > 9) soldiers.forEach(function (o) {
-    if (o.state !== 'ok' || o.act !== 'wind' || o.target == null) return;
-    var t = soldiers[o.target], k = 1 - o.actT / Math.max(0.01, o.actTotal);
-    g.strokeStyle = 'rgba(255,220,120,' + (0.25 + 0.5 * k) + ')'; g.setLineDash([3, 4]); g.lineWidth = 1.5;
-    g.beginPath(); g.moveTo(sx(o.x), sy(o.y)); g.lineTo(sx(t.x), sy(t.y)); g.stroke(); g.setLineDash([]);
-  });
-  soldiers.forEach(function (o) { if (alive(o)) drawSoldier(o, s); });
+  g.strokeStyle = 'rgba(227,178,52,0.95)'; g.lineWidth = 2.2; g.beginPath(); g.ellipse(x, y, r, r * 0.92, 0, 0, 6.3); g.stroke();
+  g.strokeStyle = 'rgba(227,178,52,0.35)'; g.lineWidth = 5; g.stroke();
+}
+function drawGauges(o, v, s) {
+  // 足元の輪:左半分が体勢(だいだい)、右半分が息(青)
+  var x = sx(v.x), y = sy(v.y), r = 0.55 * s + 4, w = Math.max(2, 0.04 * s);
+  g.setTransform(S.dpr, 0, 0, S.dpr, 0, 0); g.lineCap = 'butt'; g.lineWidth = w;
+  g.strokeStyle = 'rgba(20,24,16,0.22)'; g.beginPath(); g.arc(x, y, r, Math.PI * 0.55, Math.PI * 1.45); g.stroke(); g.beginPath(); g.arc(x, y, r, -Math.PI * 0.45, Math.PI * 0.45); g.stroke();
+  var b = clamp(o.bal, 0, 1), m = clamp(o.stam, 0, 1);
+  g.strokeStyle = o.bal < 0.4 ? '#ff6a2c' : '#f0b347'; g.beginPath(); g.arc(x, y, r, Math.PI * 0.55, Math.PI * (0.55 + 0.9 * b)); g.stroke();
+  g.strokeStyle = '#86bdff'; g.beginPath(); g.arc(x, y, r, Math.PI * 0.45, Math.PI * (0.45 - 0.9 * m), true); g.stroke();
+}
+function drawFx(s) {
+  g.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+  var keep = [];
+  for (var i = 0; i < S.vfx.length; i++) {
+    var f = S.vfx[i], age = tNow - f.t0;
+    if (age < 0) { keep.push(f); continue; }
+    if (age > f.life) { if (f.k === 'drop') stain(f.x + f.vx * f.life, f.y + f.vy * f.life, f.r * 1.2, 'rgba(110,14,10,0.5)', 1); continue; }
+    keep.push(f);
+    var k = age / f.life, x = sx(f.x + (f.vx || 0) * age), y = sy(f.y + (f.vy || 0) * age);
+    if (f.k === 'drop') { g.fillStyle = 'rgba(150,18,12,' + (1 - k * 0.3) + ')'; g.beginPath(); g.arc(x, y, Math.max(1, f.r * s), 0, 6.3); g.fill(); }
+    else if (f.k === 'chip') { g.fillStyle = 'rgba(120,85,45,' + (1 - k) + ')'; g.fillRect(x - 1.5, y - 1.5, Math.max(2, f.r * s), Math.max(2, f.r * s * 0.6)); }
+    else if (f.k === 'ring') { g.strokeStyle = 'rgba(255,255,240,' + (0.75 * (1 - k)) + ')'; g.lineWidth = Math.max(1.5, 0.06 * s * (1 - k)); g.beginPath(); g.arc(x, y, (0.12 + f.r * k) * s, 0, 6.3); g.stroke(); }
+    else if (f.k === 'spark') {
+      g.strokeStyle = 'rgba(255,236,170,' + (1 - k) + ')'; g.lineWidth = Math.max(1, 0.025 * s); g.lineCap = 'round';
+      for (var j = 0; j < f.n; j++) { var a = f.a + j * 6.28 / f.n, r0 = (0.05 + 0.25 * k) * s, r1 = (0.12 + 0.5 * k) * s; g.beginPath(); g.moveTo(x + Math.cos(a) * r0, y + Math.sin(a) * r0); g.lineTo(x + Math.cos(a) * r1, y + Math.sin(a) * r1); g.stroke(); }
+      g.fillStyle = 'rgba(255,255,230,' + (1 - k) * 0.8 + ')'; g.beginPath(); g.arc(x, y, (0.07 * (1 - k)) * s + 1, 0, 6.3); g.fill();
+    } else if (f.k === 'dust') { g.fillStyle = 'rgba(190,172,130,' + 0.32 * (1 - k) + ')'; g.beginPath(); g.arc(x, y, (f.r * (0.6 + k)) * s, 0, 6.3); g.fill(); }
+  }
+  S.vfx = keep;
+}
+function pool(o, v, s) {
+  var age = S.t - v.deadT, r = (0.14 + 0.32 * clamp(age / (o.state === 'down' ? 14 : 7), 0, 1)) * (o.mounted ? 1.6 : 1), L = look(o);
+  var c = Math.cos(v.fallDir), sn = Math.sin(v.fallDir), x = sx(v.x + c * 0.1), y = sy(v.y + sn * 0.1);
+  g.setTransform(S.dpr, 0, 0, S.dpr, 0, 0); g.fillStyle = 'rgba(92,10,6,0.42)';
+  g.beginPath(); g.ellipse(x, y, r * s, r * s * 0.75, v.fallDir, 0, 6.3); g.fill();
+  g.beginPath(); g.ellipse(x + Math.cos(L.ph) * r * 0.5 * s, y + Math.sin(L.ph) * r * 0.5 * s, r * 0.55 * s, r * 0.4 * s, L.ph, 0, 6.3); g.fill();
+}
+
+function follow(dtv) {
+  // 1対1・2対1では、戦っている者たちを画面の真ん中に保つ(自分で動かしたら止める)
+  if (!S.follow || S.scene === 'battle' || !(dtv > 0)) return;
+  var n = 0, cx = 0, cy = 0; soldiers.forEach(function (o) { if (o.state !== 'gone' && o.state !== 'dead' && o.v) { n++; cx += o.v.x; cy += o.v.y; } });
+  if (!n) return; cx /= n; cy /= n;
+  var tx = S.cw / 2 - cx * S.view.s, ty = S.ch * 0.46 - cy * S.view.s, e = 1 - Math.exp(-2.5 * dtv / Math.max(0.25, S.sp));
+  S.view.ox += (tx - S.view.ox) * e; S.view.oy += (ty - S.view.oy) * e;
+}
+function draw(dtv) {
+  follow(dtv);
+  var s = S.view.s, al = clamp(S.acc / DT, 0, 1), i, o, v;
+  tNow = S.t - DT + clamp(S.acc, 0, DT);
+  g.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+  g.fillStyle = '#28302a'; g.fillRect(0, 0, S.cw, S.ch);
+  if (!tile) makeGround();
+  if (!decal) clearDecal();
+  var k = s / 64; g.setTransform(S.dpr * k, 0, 0, S.dpr * k, S.view.ox * S.dpr, S.view.oy * S.dpr); g.fillStyle = tile; g.fillRect(0, 0, W * 64, H * 64);
+  g.setTransform(S.dpr, 0, 0, S.dpr, 0, 0); g.imageSmoothingEnabled = true;
+  g.globalAlpha = 0.55; g.drawImage(macro, sx(0), sy(0), W * s, H * s); g.globalAlpha = 1;
+  g.drawImage(decal, sx(0), sy(0), W * s, H * s);
+  var lod = s >= 32 ? 3 : s >= 15 ? 2 : s >= 6 ? 1 : 0, lw = function (px) { return px / s; };
+  var stand = [], lying = [], cav = [], M = 2.5 * s + 40;
+  for (i = 0; i < soldiers.length; i++) {
+    o = soldiers[i]; if (o.state === 'gone') continue;
+    v = vis(o, dtv, al);
+    var X = sx(v.x), Y = sy(v.y); if (X < -M || Y < -M || X > S.cw + M || Y > S.ch + M) continue;
+    if (v.fallK > 0.2) lying.push(o); else if (o.mounted) cav.push(o); else stand.push(o);
+  }
+  // 血だまり・落ちた物
+  lying.forEach(function (o) { if (o.v.deadT) pool(o, o.v, s); });
+  S.items.forEach(function (it) { drawItem(it, s, lod); });
   var se = S.sel != null ? soldiers[S.sel] : null;
-  if (se) { var x = sx(se.x), y = sy(se.y), r = Math.max(6, (se.mounted ? 0.9 : 0.5) * s + 5); g.strokeStyle = '#e3b234'; g.lineWidth = 2; g.beginPath(); g.arc(x, y, r, 0, 6.3); g.stroke(); }
+  if (se && se.v && se.state !== 'gone') drawSel(se, se.v, s);
+  if (S.scene !== 'battle' && s > 9) soldiers.forEach(function (o) { if (o.state === 'ok' && o.v) drawGauges(o, o.v, s); });
+  // 影(左上からの光)
+  if (lod > 0) {
+    g.fillStyle = 'rgba(28,36,14,0.26)'; g.strokeStyle = 'rgba(28,36,14,0.2)'; g.lineCap = 'round';
+    stand.concat(cav).forEach(function (o) {
+      var v = o.v; at(sx(v.x + (o.mounted ? 0.35 : 0.15)), sy(v.y + (o.mounted ? 0.42 : 0.19)), v.f, s);
+      if (o.mounted) { ell(0, 0, 1.0, 0.36); g.fill(); ell(1.2, 0, 0.5, 0.14); g.fill(); }
+      else { ell(v.lean, 0, 0.2, 0.3); g.fill(); }
+      if (o.type === 'spear' && v.armed && !o.disarmed) { g.lineWidth = Math.max(0.03, lw(1)); g.save(); g.translate(v.hx + 0.25 * v.raise, v.hy + 0.35 * v.raise); g.rotate(v.wa); line(-0.85, 0, 2.2 - 0.3 * v.raise, 0); g.restore(); }
+    });
+  }
+  var hlv = function (f) { var c = Math.cos(f), sn = Math.sin(f), wx = -0.045, wy = -0.055; return { x: c * wx + sn * wy, y: -sn * wx + c * wy }; };
+  lying.forEach(function (o) {
+    var v = o.v; at(sx(v.x), sy(v.y), v.fallDir, s);
+    drawLying(o, v, look(o), lod, v.fallK, hlv(v.fallDir));
+    if (o.state === 'fallen') { at(sx(v.x), sy(v.y), 0, s); g.strokeStyle = 'rgba(255,150,70,' + (0.45 + 0.35 * Math.sin(tNow * 8)) + ')'; g.lineWidth = lw(2); ell(0.1, 0, 0.75, 0.75); g.stroke(); }
+  });
+  stand.forEach(function (o) {
+    var v = o.v, L = look(o); at(sx(v.x), sy(v.y), v.f, s);
+    if (lod === 0) { g.fillStyle = bodyColor(o, L); ell(0, 0, 0.17, 0.26); g.fill(); if (o.type === 'spear' && !o.disarmed && v.raise < 0.5) { g.strokeStyle = 'rgba(60,45,25,0.55)'; g.lineWidth = lw(0.8); line(0, 0.2, 2.2, 0.2); } return; }
+    drawMan(o, v, L, lod, hlv(v.f), false);
+  });
+  cav.forEach(function (o) {
+    var v = o.v, L = look(o); at(sx(v.x), sy(v.y), v.f, s);
+    drawHorse(o, v, L, lod);
+    if (lod > 0) { g.translate(-0.08, 0); drawMan(o, v, L, lod, hlv(v.f), true); }
+  });
+  drawFx(s);
+  g.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+  // 隊長の旗印
+  soldiers.forEach(function (o) {
+    if (!o.officer || !o.v || !alive(o)) return;
+    var x = sx(o.v.x), y = sy(o.v.y) - 0.45 * s - 6, w = Math.sin(tNow * 5 + o.id) * 2;
+    g.strokeStyle = '#2a2116'; g.lineWidth = 1.5; line(x, y + 6, x, y - 12);
+    g.fillStyle = '#e1b23b'; g.beginPath(); g.moveTo(x, y - 12); g.lineTo(x + 11, y - 9 + w); g.lineTo(x, y - 5); g.closePath(); g.fill();
+  });
   // 一手の結果を小さく出す(近くで見るとき)
   if (s > 12) {
-    g.font = '700 ' + Math.round(clamp(s * 0.32, 11, 15)) + 'px sans-serif'; g.textAlign = 'center';
+    g.font = '800 ' + Math.round(clamp(s * 0.3, 11, 15)) + 'px ' + getComputedStyle(document.body).fontFamily; g.textAlign = 'center'; g.lineJoin = 'round';
     var stack = {};
     (S.scene === 'battle' ? S.pops.slice(-6) : S.pops).slice().reverse().forEach(function (p) {
-      var age = S.t - p.t, al = 1 - age / 1.1, o = soldiers[p.id], k = stack[p.id] = (stack[p.id] || 0) + 1;
-      var px = sx(o.x), py = sy(o.y) - 0.9 * s - age * 18 - (k - 1) * 17; // 同じ兵の文字は上へ積む
-      g.globalAlpha = al; g.lineWidth = 3; g.strokeStyle = 'rgba(20,20,20,0.75)'; g.strokeText(p.text, px, py); g.fillStyle = p.color; g.fillText(p.text, px, py); g.globalAlpha = 1;
+      var age = S.t - p.t, a = 1 - age / 1.1, o = soldiers[p.id], k = stack[p.id] = (stack[p.id] || 0) + 1, ov = o.v || o;
+      var px = sx(ov.x), py = sy(ov.y) - 0.8 * s - 8 - age * 16 - (k - 1) * 17;
+      g.globalAlpha = clamp(a * 1.6, 0, 1); g.lineWidth = 3.5; g.strokeStyle = 'rgba(18,20,16,0.85)'; g.strokeText(p.text, px, py); g.fillStyle = p.color; g.fillText(p.text, px, py); g.globalAlpha = 1;
     });
   }
   var m = s > 30 ? 1 : s > 9 ? 5 : 10; g.fillStyle = 'rgba(255,255,255,0.85)'; g.fillRect(14, S.ch - 20, m * s, 3); g.font = '11px sans-serif'; g.textAlign = 'left'; g.fillText(m + 'm', 20 + m * s, S.ch - 15);
@@ -778,7 +1129,7 @@ function stamp() { var m = Math.floor(S.t / 60), sec = (S.t % 60).toFixed(1); re
 function feed(text, kind) {
   var ul = document.getElementById('feed'), li = document.createElement('li');
   li.className = kind || ''; li.innerHTML = '<b>' + stamp() + '</b>' + text;
-  ul.appendChild(li); while (ul.children.length > (S.scene === 'battle' ? 5 : 8)) ul.removeChild(ul.firstChild);
+  ul.appendChild(li); while (ul.children.length > (S.scene === 'battle' ? 5 : innerWidth <= 680 ? 4 : 8)) ul.removeChild(ul.firstChild);
 }
 function log(a, text, kind) { if (S.scene === 'battle') return; feed((a ? a.name + 'の' : '') + text, kind); }
 function pop(s, text, color) { S.pops.push({ id: s.id, text: text, color: color, t: S.t }); }
@@ -789,6 +1140,7 @@ cv.addEventListener('pointerdown', function (e) { cv.setPointerCapture(e.pointer
 cv.addEventListener('pointermove', function (e) {
   if (!ptrs[e.pointerId]) return; ptrs[e.pointerId] = { x: e.offsetX, y: e.offsetY }; if (!ges) return;
   if (ges.pinch) { var ids = Object.keys(ptrs); if (ids.length < 2) return; var a = ptrs[ids[0]], b = ptrs[ids[1]], d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2; S.view.ox += mx - ges.mx; S.view.oy += my - ges.my; zoom(d / Math.max(1, ges.d), mx, my); ges.d = d; ges.mx = mx; ges.my = my; return; }
+  if (Math.hypot(e.offsetX - ges.sx, e.offsetY - ges.sy) > 6) S.follow = false;
   S.view.ox += e.offsetX - ges.x; S.view.oy += e.offsetY - ges.y; ges.x = e.offsetX; ges.y = e.offsetY;
 });
 cv.addEventListener('pointerup', function (e) {
@@ -822,7 +1174,7 @@ function frame(now) {
   if (S.last == null) S.last = now;
   var dt = Math.min(100, now - S.last); S.last = now;
   if (S.run) { S.acc += dt / 1000 * S.sp; var n = 0; while (S.acc >= DT && n < 120) { step(); S.acc -= DT; n++; } }
-  draw();
+  draw(S.run ? Math.min(0.1, dt / 1000 * S.sp) : 0);
   if (now - lastUi > 200) { lastUi = now; var m = Math.floor(S.t / 60), sec = Math.floor(S.t % 60); document.getElementById('clock').textContent = m + ':' + (sec < 10 ? '0' : '') + sec; counts(); if (S.sel != null) renderCard(); }
   requestAnimationFrame(frame);
 }
