@@ -53,6 +53,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #feed li.bad { border-left: 3px solid #ff8a73; }
 #feed li.def { border-left: 3px solid #8fb7ff; }
 #feed li.hit { border-left: 3px solid #ff5a3c; }
+#feed li.cmd { border-left: 3px solid var(--gold); }
 @keyframes in { from { opacity: 0; transform: translateY(6px); } }
 @media (max-width: 680px) { #feed { width: 56vw; } #feed li { font-size: 11px; } }
 @media (prefers-reduced-motion: reduce) { #feed li { animation: none; } }
@@ -92,6 +93,7 @@ var HOME = ['山辺','川口','坂下','石原','竹内','小野','深田','大�
 var TYPES = {
   spear: { name: '槍兵', reach: 2.6, walk: 1.2, run: 3.0, armor: [0.3, 0.5], helm: [0.3, 0.6], shield: [0.5, 0.7], vet: 0.3, disc: [0.5, 0.9] },
   sword: { name: '剣兵', reach: 1.65, walk: 1.3, run: 3.2, armor: [0.35, 0.6], helm: [0.35, 0.7], shield: [0.65, 0.9], vet: 0.35, disc: [0.4, 0.8] },
+  dis:   { name: '馬を失った騎兵', reach: 1.65, walk: 1.3, run: 3.2 },
   cav:   { name: '騎兵', reach: 1.8, walk: 2.5, run: 7.5, armor: [0.45, 0.65], helm: [0.5, 0.8], shield: [0.4, 0.6], vet: 0.55, disc: [0.5, 0.85] }
 };
 /* 攻めの手:溜めの長さ・重さ・当たりやすい所。受けやすさ(盾/受け流し/かわし)の倍率 */
@@ -111,7 +113,7 @@ var SEV = ['', 'かすり傷', '深手', '致命傷'];
 
 function makeUnit(side, type, cx, cy, face, files, ranks, sf, sr, opt) {
   opt = opt || {};
-  var T = TYPES[type], u = { id: units.length, side: side, type: type, cx: cx, cy: cy, face: face, files: files, ranks: ranks, sf: sf, sr: sr, order: opt.order || 'hold', free: !!opt.free, officer: null, wp: null, chT: 0, chLim: between(5, 8), phase: 'press', phaseT: 0, pressT: 0, pressLim: between(14, 30), easeBack: 0, easeN: 0, taken: 0 };
+  var T = TYPES[type], u = { id: units.length, side: side, type: type, cx: cx, cy: cy, face: face, files: files, ranks: ranks, sf: sf, sr: sr, order: opt.order || 'hold', free: !!opt.free, officer: null, wp: null, chT: 0, chLim: between(5, 8), phase: 'press', phaseT: 0, pressT: 0, pressLim: between(14, 30), easeBack: 0, easeN: 0, taken: 0, thinkAt: 0, leader: null, lostT: 0, succ: 6, eng: 0, easeFor: 0, engInEase: 0, pushOn: 0, lastCharge: -99, planT: -99, balks: 0, impacts: 0, guard: null };
   units.push(u);
   for (var r = 0; r < ranks; r++) for (var f = 0; f < files; f++) {
     var vet = opt.vet != null ? opt.vet : rnd() < T.vet, officer = !opt.free && r === 0 && f === Math.floor(files / 2) && files > 4;
@@ -121,17 +123,20 @@ function makeUnit(side, type, cx, cy, face, files, ranks, sf, sr, opt) {
       age: vet ? Math.round(between(25, 46)) : Math.round(between(16, 25)), vet: vet || officer, officer: officer,
       str: between(0.3, 0.95), skill: vet ? between(0.5, 0.92) : between(0.18, 0.6), courage: vet ? between(0.55, 0.92) : between(0.25, 0.65),
       disc: between(T.disc[0], T.disc[1]), armor: between(T.armor[0], T.armor[1]), helm: between(T.helm[0], T.helm[1]), shield: between(T.shield[0], T.shield[1]),
-      aggr: between(0.2, 0.9), sf: (f - (files - 1) / 2) * sf + between(-0.1, 0.1), sr: ((ranks - 1) / 2 - r) * sr,
+      aggr: between(0.2, 0.9), sfJit: 0, sf: 0, sr: ((ranks - 1) / 2 - r) * sr,
       x: 0, y: 0, vx: 0, vy: 0, face: face, fear: 0, fat: 0, stam: 1, state: 'ok',
       act: null, actT: 0, actTotal: 0, move: null, target: null, defUntil: 0, counter: false, thr: 0, thrNext: 0, kills: 0, killedBy: null,
       flash: 0, shieldFlash: 0, parryFlash: 0, strikeFlash: 0, stats: { att: 0, hit: 0, def: 0, took: 0 }
     };
+    s.sfJit = between(-0.1, 0.1); s.sf = (f - (files - 1) / 2) * sf + s.sfJit; s.sfWant = s.sf; s.sfAt = 0;
+    if (type === 'cav') s.horse = { train: clamp(between(0.35, 0.85) + (vet ? 0.1 : 0), 0, 0.95), fear: 0, w: 0, alive: true };
     if (officer) { s.courage = 0.95; s.skill = 0.85; s.disc = 0.95; s.age = Math.round(between(30, 50)); u.officer = s.id; }
     if (opt.stats) for (var k in opt.stats) s[k] = opt.stats[k];
     s.ord = r; s.rk = r; s.srWant = s.sr; s.srAt = 0; s.jx = 0; s.jy = 0; s.settled = true; s.lag = between(0.3, 1.2) * (1.6 - s.disc); s.ph = 'press'; s.phSeen = 'press'; s.phAt = 0; s.myOrder = u.order; s.ordSeen = u.order; s.ordAt = 0; s.bal = 1; s.w = { head: 0, torso: 0, armL: 0, armR: 0, legL: 0, legR: 0 }; s.bleed = 0; s.fallT = 0; s.disarmed = false;
     var p = slotPos(u, s); s.x = p.x; s.y = p.y;
     soldiers.push(s);
   }
+  u.leader = u.officer != null ? u.officer : opt.free ? null : soldiers[soldiers.length - 1].id;
   return u;
 }
 function slotPos(u, s) { var fx = Math.cos(u.face), fy = Math.sin(u.face); return { x: u.cx - fy * s.sf + fx * s.sr, y: u.cy + fx * s.sf + fy * s.sr }; }
@@ -176,65 +181,77 @@ function near(x, y, r, fn) {
 }
 
 /* --- 隊の号令 --- */
-function stepUnits() {
-  units.forEach(function (u) {
-    if (u.free) return;
-    var al = soldiers.filter(function (s) { return s.unit === u.id && s.state === 'ok'; });
-    if (!al.length) return;
-    var engaged = al.filter(function (s) { return s.engaged; }).length / al.length;
-    if (u.type !== 'cav') {
-      // 押しては引く:ぶつかって十数秒〜数十秒で息が切れ、隊ごと少し引いてにらみ合い、息を整えてまた押し出す
-      if (u.phase === 'ease') {
-        u.phaseT -= DT;
-        if (u.easeBack > 0) { var b = Math.min(u.easeBack, 0.8 * DT); u.cx -= Math.cos(u.face) * b; u.cy -= Math.sin(u.face) * b; u.easeBack -= b; }
-        if (u.phaseT <= 0 && frontStam(u) > 0.8) { u.phase = 'press'; u.pressT = 0; u.pressLim = between(14, 30); if (S.scene === 'battle') feed(sideName(u.side) + 'の' + TYPES[u.type].name + 'が息を整え、また押し出した', ''); }
-        return;
-      }
-      if (engaged > 0.08) { u.pressT += DT; if (frontStam(u) < 0.45 || u.pressT > u.pressLim) ease(u, true); }
-    }
-    if (u.order === 'advance') {
-      var t = units[u.target], dx = t.cx - u.cx, dy = t.cy - u.cy, d = Math.sqrt(dx * dx + dy * dy);
-      u.face += clamp(angDiff(u.face, Math.atan2(dy, dx)), -0.005, 0.005);
-      if (engaged < 0.12 && d > 6) { u.cx += dx / d * 1.1 * DT; u.cy += dy / d * 1.1 * DT; }
-    } else if (u.order === 'rally') {
-      var rx = u.rp.x - u.cx, ry = u.rp.y - u.cy, rd = Math.hypot(rx, ry);
-      if (rd > 1) { var v2 = Math.min(5.5, rd); u.cx += rx / rd * v2 * DT; u.cy += ry / rd * v2 * DT; u.face += clamp(angDiff(u.face, Math.atan2(ry, rx)), -0.05, 0.05); }
-      else {
-        var tg = units[u.target]; u.face += clamp(angDiff(u.face, Math.atan2(tg.cy - u.cy, tg.cx - u.cx)), -0.04, 0.04);
-        u.rallyT -= DT;
-        if (u.rallyT <= 0) {
-          u.order = 'charge'; u.wp = { x: tg.cx - Math.cos(tg.face) * 4, y: tg.cy - Math.sin(tg.face) * 4, stage: 1 }; u.chT = 0; u.chLim = between(5, 8);
-          soldiers.forEach(function (o) { if (o.unit === u.id) o.impacted = false; });
-          feed(sideName(u.side) + 'の騎兵がふたたび突撃', '');
-        }
-      }
-    } else if (u.order === 'charge') {
-      var tgt = units[u.target], tfx = Math.cos(tgt.face), tfy = Math.sin(tgt.face), hw = tgt.files * tgt.sf / 2;
-      if (!u.wp) u.wp = { x: tgt.cx + tfy * (hw + 14) - tfx * 6, y: tgt.cy - tfx * (hw + 14) - tfy * 6, stage: 0 };
-      if (u.wp.stage === 1) { u.wp.x = tgt.cx - tfx * 4; u.wp.y = tgt.cy - tfy * 4; }
-      var wx = u.wp.x - u.cx, wy = u.wp.y - u.cy, wd = Math.sqrt(wx * wx + wy * wy);
-      if (wd < 4 && u.wp.stage === 0) u.wp.stage = 1;
-      var sp = engaged > 0.25 ? 0.4 : 6.5;
-      // 突っ込んで10秒ほど揉み合ったら、いったん離れて隊を組み直す(槍の中に居座らない)
-      if (engaged > 0.2) u.chT = (u.chT || 0) + DT;
-      if (u.chT > u.chLim) {
-        var ax = u.cx - tgt.cx, ay = u.cy - tgt.cy, al2 = Math.hypot(ax, ay) || 1;
-        u.order = 'rally'; u.rp = { x: clamp(tgt.cx + ax / al2 * 30, 8, W - 8), y: clamp(tgt.cy + ay / al2 * 30, 8, H - 8) }; u.rallyT = between(6, 10);
-        feed(sideName(u.side) + 'の騎兵がいったん離れ、隊を組み直す', ''); return;
-      }
-      if (wd > 1) { u.cx += wx / wd * sp * DT; u.cy += wy / wd * sp * DT; u.face += clamp(angDiff(u.face, Math.atan2(wy, wx)), -0.04, 0.04); }
-    }
-  });
-}
+/* --- 隊長の頭:見て、考えて、号令する(1秒ごと) --- */
+function unitAlive(u) { return soldiers.filter(function (s) { return s.unit === u.id && s.state === 'ok'; }); }
+function fearRatio(o) { return o.fear / Math.max(0.3, o.courage + 0.3 * o.disc); }
+function meanOf(list, f) { if (!list.length) return 0; var n = 0; list.forEach(function (o) { n += f(o); }); return n / list.length; }
+function fleeFrac(u) { var all = soldiers.filter(function (s) { return s.unit === u.id && alive(s); }); if (!all.length) return 1; return all.filter(function (s) { return s.state === 'flee'; }).length / all.length; }
 function sideName(sd) { return sd === 'blue' ? '青' : '赤'; }
+function say(u, text, kind) {
+  if (S.scene !== 'battle') return;
+  var L = u.leader != null ? soldiers[u.leader] : null;
+  feed(sideName(u.side) + 'の' + TYPES[u.type].name + (L ? '・' + L.name : '') + '「' + text + '」', kind || 'cmd');
+}
 function frontStam(u) {
   var n = 0, s = 0;
   soldiers.forEach(function (o) { if (o.unit === u.id && o.state === 'ok' && o.rk <= 1) { n++; s += o.stam; } });
   return n ? s / n : 1;
 }
-function ease(u, first) {
-  u.phase = 'ease'; u.phaseT = between(7, 15); u.easeBack = between(1.5, 3); u.easeN++;
-  if (S.scene === 'battle') feed(sideName(u.side) + 'の' + TYPES[u.type].name + 'が一歩引いた。にらみ合いながら息を整える', '');
+function frontFear(u) { return meanOf(soldiers.filter(function (o) { return o.unit === u.id && o.state === 'ok' && o.rk <= 1; }), fearRatio); }
+function upos(v, f, r) { var fx = Math.cos(v.face), fy = Math.sin(v.face); return { x: clamp(v.cx + fx * f - fy * r, 4, W - 4), y: clamp(v.cy + fy * f + fx * r, 4, H - 4) }; } // 隊から見て前へf・右へr
+function halfW(v) { return (v.curFiles || v.files) * v.sf / 2; }
+function halfD(v) { return v.ranks * v.sr / 2; }
+function stepUnits() {
+  units.forEach(function (u) {
+    if (u.free) return;
+    var al = unitAlive(u); if (!al.length) return;
+    u.eng = al.filter(function (s) { return s.engaged; }).length / al.length;
+    leadership(u, al);
+    if (S.t >= u.thinkAt) {
+      var dt = S.t - (u.lastThink || S.t); u.lastThink = S.t; u.thinkAt = S.t + between(0.8, 1.3);
+      if (u.leader != null) { if (u.type === 'cav') cavMind(u, al); else footMind(u, al, dt); }
+    }
+    moveUnit(u, al);
+  });
+}
+function leadership(u, al) {
+  // 隊長が倒れたり逃げたりしたら、しばらく号令が止まり、古参の誰かが引き継ぐ
+  var L = u.leader != null ? soldiers[u.leader] : null;
+  if (L && L.state === 'ok') return;
+  if (u.leader != null) { u.leader = null; u.lostT = S.t; u.succ = between(4, 9); }
+  if (S.t - u.lostT < u.succ) return;
+  var best = null, bs = -1;
+  al.forEach(function (s) { var sc = (s.vet ? 1 : 0) + s.courage + s.disc + s.skill * 0.5; if (sc > bs) { bs = sc; best = s; } });
+  if (best) { u.leader = best.id; say(u, '俺が指揮を執る!' + (best.vet ? '' : '(新兵の' + best.name + 'が声を上げた)')); }
+}
+function footMind(u, al, dt) {
+  var me = frontStam(u), fm = frontFear(u), en = null, ed = 45;
+  units.forEach(function (v) { if (v.side === u.side || v.free || v.type === 'cav' || !unitAlive(v).length) return; var d = Math.hypot(v.cx - u.cx, v.cy - u.cy); if (d < ed) { ed = d; en = v; } });
+  var es = en ? frontStam(en) : 1, ef = en ? frontFear(en) : 0;
+  guardCheck(u);
+  gapCheck(u, al);
+  // 押すか引くか:時間ではなく、自分と相手の疲れ・怯えを見比べて決める
+  if (u.phase === 'press') {
+    if (u.eng > 0.08) {
+      u.pressT += dt;
+      if (u.pressT > 6) {
+        if (me < 0.42) ease(u, true, '息が切れた。一歩引け、息を整えろ');
+        else if (me < 0.62 && es > me + 0.15) ease(u, true, '向こうのほうが元気だ。いったん引いて息を整えろ');
+        else if (fm > 0.72 && fm > ef + 0.15) ease(u, true, '浮き足立っている。引いて落ち着け');
+      }
+    }
+    if (u.phase === 'press' && en && en.phase === 'ease' && u.eng < 0.1 && me > 0.72 && !u.pushOn && S.t - (u.lastPush || -99) > 15) { u.pushOn = between(2.5, 4); u.lastPush = S.t; say(u, '向こうが引いた。休ませるな、押せ!'); }
+  } else {
+    u.easeFor += dt; u.engInEase = u.eng > 0.3 ? u.engInEase + dt : 0;
+    if (u.engInEase > 3) pressOn(u, '休ませてくれない。構えて押し返せ!');
+    else if (u.easeFor > 5 && me > 0.8) pressOn(u, '息は整った。押し出せ!');
+    else if (u.easeFor > 4 && en && en.phase === 'ease' && me > 0.62 && me > es + 0.1) pressOn(u, '向こうはまだ息が上がっている。今だ、押せ!');
+  }
+}
+function pressOn(u, why) { u.phase = 'press'; u.pressT = 0; u.easeBack = 0; say(u, why); }
+function ease(u, first, why) {
+  u.phase = 'ease'; u.easeFor = 0; u.engInEase = 0; u.easeBack = between(1.5, 3); u.easeN++; u.pushOn = 0;
+  say(u, why || '一歩引け。息を整えろ');
   if (!first) return;
   // 押し合いの勝ち負け:この押し合いでより多く傷ついた側は動揺し、押し勝った側は勢いづく。押し合いを重ねるほど、どちらも疲れて脆くなる
   units.forEach(function (v) {
@@ -247,19 +264,152 @@ function ease(u, first) {
     });
     u.taken = 0; v.taken = 0;
   });
-  // 相手も疲れていれば追わずに引く(息継ぎはたいてい両方に来る)。元気なら一歩詰める
+}
+function guardCheck(u) {
+  // 横や後ろから騎兵が来るなら、後ろの列・端の列を向き直らせて備える
+  var thr = null, td = 50;
   units.forEach(function (v) {
-    if (v.side === u.side || v.free || v.type === 'cav' || v.phase !== 'press') return;
-    if (Math.hypot(v.cx - u.cx, v.cy - u.cy) > 40) return;
-    if (frontStam(v) < 0.85 || rnd() < 0.5) ease(v, false);
+    if (v.side === u.side || v.type !== 'cav') return;
+    var cv = soldiers.filter(function (s) { return s.unit === v.id && s.state === 'ok' && s.mounted; }); if (cv.length < 3) return;
+    var cx = meanOf(cv, function (s) { return s.x; }), cy = meanOf(cv, function (s) { return s.y; }), d = Math.hypot(cx - u.cx, cy - u.cy);
+    if (d > td) return;
+    var a = Math.atan2(cy - u.cy, cx - u.cx), rel = angDiff(u.face, a);
+    if (Math.abs(rel) < 0.9) return; // 前から来るなら前の列が相手をする
+    td = d; thr = { a: a, rel: rel };
   });
+  if (thr) {
+    // 騎兵がどちらからでも来られる位置(斜め後ろ)にいるなら、後ろと脇の両方に備える
+    var ar = Math.abs(thr.rel), sd = thr.rel > 0 ? 'right' : 'left', want = {};
+    if (ar > 1.7) want.rear = true;
+    if (ar < 2.6) want[sd] = true;
+    if (!u.guard) u.guard = { sides: {}, a: {}, t: 0 };
+    var g = u.guard, added = [];
+    Object.keys(want).forEach(function (k) { if (!g.sides[k]) { g.sides[k] = S.t; added.push(k); } g.seen = g.seen || {}; g.seen[k] = S.t; });
+    Object.keys(g.sides).forEach(function (k) { if (!want[k] && S.t - g.seen[k] > 12) delete g.sides[k]; });
+    g.a.rear = u.face + Math.PI; g.a.right = u.face + Math.PI / 2; g.a.left = u.face - Math.PI / 2;
+    if (want[sd] && ar < 1.7) g.a[sd] = thr.a; // 真横から来るなら、来る方へ正対する
+    if (added.length) say(u, added.map(function (k) { return k === 'rear' ? '後ろの' + (u.ranks >= 6 ? 3 : 2) + '列は回れ右' : (k === 'right' ? '右' : '左') + '端の3列は向き直れ'; }).join('、') + '!騎兵に備えよ');
+    u.guardSeen = S.t;
+  } else if (u.guard && S.t - u.guardSeen > 10) { u.guard = null; say(u, '騎兵は離れた。前を向け'); }
+}
+function guarding(s, u) {
+  // 備えている者なら、向くべき方角を返す
+  var g = u.guard; if (!g || s.withdrawn) return null;
+  if (g.sides.rear && s.rk >= u.ranks - (u.ranks >= 6 ? 3 : 2)) return g.a.rear;
+  if (g.sides.right && s.file >= u.files - 3) return g.a.right;
+  if (g.sides.left && s.file < 3) return g.a.left;
+  return null;
+}
+function gapCheck(u, al) {
+  // 最前列に穴が空いたら、列を詰めて幅を狭める
+  if (S.t - (u.lastGap || 0) < 4) return;
+  var present = {};
+  al.forEach(function (s) { if (!s.withdrawn && s.intent !== 'withdraw') present[s.file] = true; });
+  var fl = Object.keys(present).map(Number).sort(function (a, b) { return a - b; });
+  if ((u.curFiles || u.files) - fl.length < 3) return;
+  u.lastGap = S.t; u.curFiles = fl.length;
+  fl.forEach(function (f, i) { var nsf = (i - (fl.length - 1) / 2) * u.sf; al.forEach(function (s) { if (s.file === f) { s.sfWant = nsf + s.sfJit; s.sfAt = S.t + s.lag * between(0.5, 2); } }); });
+  say(u, '穴を詰めろ!隣と肩を寄せろ');
+}
+/* 騎兵隊長:守りの薄い所を探し、機が来るまで待ち、突っ込み、揉み合いになれば離れ、崩れれば追う */
+function cavMind(c, al) {
+  if (c.order === 'charge' || c.order === 'rally') return;
+  var best = null;
+  units.forEach(function (v) {
+    if (v.side === c.side || v.free || v.type === 'cav') return;
+    var vs = unitAlive(v); if (vs.length < 10) return;
+    var eng = v.eng || 0, fl = fleeFrac(v), fr = meanOf(vs, fearRatio);
+    ['rear', 'left', 'right'].forEach(function (side) {
+      var gd = v.guard && v.guard.sides[side] ? 1 : 0;
+      var exp = (side === 'rear' ? 0.9 : 0.75) * (1 - 0.85 * gd) * (0.35 + eng) + fr * 0.5 + fl;
+      if (!best || exp > best.exp) best = { v: v, side: side, exp: exp, eng: eng, fl: fl };
+    });
+  });
+  if (!best) return;
+  var tired = meanOf(al, function (s) { return s.stam; }) < 0.55;
+  if (best.fl > 0.5) {
+    if (c.order !== 'pursue') { c.order = 'pursue'; c.pursueT = S.t; c.target = best.v.id; say(c, '崩れたぞ、追え!'); }
+    return;
+  }
+  if (c.order === 'pursue') { startRally(c, '追うのはここまでだ。集まれ'); return; }
+  if (c.forced || (best.eng > 0.3 && best.exp > 0.72 && !tired && S.t - c.lastCharge > 12)) {
+    var why = c.forced ? '命令だ、突っ込め!' : best.side === 'rear' ? '敵は前で手一杯だ。背後から突っ込め!' : (best.v.guard ? '後ろは固められた。' : '') + '敵の' + (best.side === 'right' ? '右' : '左') + '端を突け!';
+    startCharge(c, best.v, best.side, why); return;
+  }
+  // 機を待つ:相手の脇か背後の、槍の届かない所に回り込む(相手は備えのために列を割かれる)
+  if (c.order !== 'shadow' || c.target !== best.v.id || (c.shadowSide !== best.side && S.t - c.planT > 15)) {
+    c.order = 'shadow'; c.target = best.v.id; c.shadowSide = best.side; c.planT = S.t;
+    var hw = halfW(best.v), hd = halfD(best.v), cs = cavSideOf(c, best.v);
+    c.wps = best.side === 'rear' ? planRoute(c, best.v, -hd - 24, cs * hw * 0.5) : planRoute(c, best.v, -hd * 0.3, (best.side === 'right' ? 1 : -1) * (hw + 26)); c.wi = 0;
+    say(c, (best.side === 'rear' ? '敵の背後' : '敵の' + (best.side === 'right' ? '右' : '左') + '脇') + 'へ回り込め。まだ突っ込むな、機を待て');
+  }
+}
+function cavSideOf(c, v) { var fx = Math.cos(v.face), fy = Math.sin(v.face); return ((c.cx - v.cx) * -fy + (c.cy - v.cy) * fx) >= 0 ? 1 : -1; }
+function planRoute(c, v, gf, gr) {
+  // 敵の隊を大回りで避ける道筋(自分の隊の幅も考える)。点は「敵の隊から見て前へf・右へr」で持ち、毎回いまの位置から計算し直す
+  var fx = Math.cos(v.face), fy = Math.sin(v.face), dx = c.cx - v.cx, dy = c.cy - v.cy;
+  var cf = dx * fx + dy * fy, cr = -dx * fy + dy * fx, M = halfW(c) + 8, F = halfD(v) + M, Rr = halfW(v) + M, cs = cr >= 0 ? 1 : -1, gs = gr >= 0 ? 1 : -1, list = [];
+  if (cf > F && (gf < F || gs !== cs)) list.push([F, cs * Rr]);
+  if (gf < -F + 2 && cf > -F) list.push([-F, cs * Rr]);
+  if (gs !== cs && Math.abs(gr) > halfW(v) * 0.5) { if (!list.length || list[list.length - 1][0] !== -F) list.push([-F, cs * Rr]); list.push([-F, gs * Rr]); }
+  list.push([gf, gr]);
+  return list;
+}
+function startCharge(c, v, side, why) {
+  var hw = halfW(v), hd = halfD(v), cs = cavSideOf(c, v), list;
+  if (side === 'rear') { list = planRoute(c, v, -hd - 16, cs * hw * 0.3); list.push([-hd + 1, 0]); }
+  else { var sg = side === 'right' ? 1 : -1; list = planRoute(c, v, -hd * 0.2, sg * (hw + 16)); list.push([-hd * 0.2, sg * (hw - 1.5)]); }
+  c.order = 'charge'; c.target = v.id; c.wps = list; c.wi = 0; c.chT = 0; c.chLim = between(5, 8); c.lastCharge = S.t; c.balks = 0; c.impacts = 0; c.forced = false;
+  soldiers.forEach(function (o) { if (o.unit === c.id) o.impacted = false; });
+  say(c, why);
+}
+function startRally(c, why) {
+  var v = units[c.target], ax = c.cx - v.cx, ay = c.cy - v.cy, al2 = Math.hypot(ax, ay) || 1;
+  c.order = 'rally'; c.rp = { x: clamp(v.cx + ax / al2 * 32, 8, W - 8), y: clamp(v.cy + ay / al2 * 32, 8, H - 8) }; c.rallyT = between(6, 10);
+  say(c, why);
+}
+function moveUnit(u, al) {
+  var fx = Math.cos(u.face), fy = Math.sin(u.face);
+  if (u.type !== 'cav') {
+    if (u.phase === 'ease' && u.easeBack > 0) { var b = Math.min(u.easeBack, 0.8 * DT); u.cx -= fx * b; u.cy -= fy * b; u.easeBack -= b; return; }
+    if (u.pushOn > 0 && u.eng < 0.15) { var p = Math.min(u.pushOn, 0.9 * DT); u.cx += fx * p; u.cy += fy * p; u.pushOn -= p; }
+    if (u.order === 'advance') {
+      var t = units[u.target], dx = t.cx - u.cx, dy = t.cy - u.cy, d = Math.sqrt(dx * dx + dy * dy);
+      u.face += clamp(angDiff(u.face, Math.atan2(dy, dx)), -0.005, 0.005);
+      if (u.eng < 0.12 && d > 6 && u.phase === 'press') { u.cx += dx / d * 1.1 * DT; u.cy += dy / d * 1.1 * DT; }
+    }
+    return;
+  }
+  var v = units[u.target], go = null, sp = 0;
+  if (u.order === 'shadow' && v && u.wps) { var sw = u.wps[u.wi]; go = upos(v, sw[0], sw[1]); if (Math.hypot(go.x - u.cx, go.y - u.cy) < 4 && u.wi < u.wps.length - 1) u.wi++; sp = 3.2; }
+  else if (u.order === 'charge') {
+    var w = u.wps[u.wi], last = u.wi === u.wps.length - 1; go = upos(v, w[0], w[1]);
+    var wd = Math.hypot(go.x - u.cx, go.y - u.cy);
+    if (wd < 4 && !last) u.wi++;
+    sp = u.eng > 0.25 ? 0.4 : last ? 6 : 3.8; // 回り込むまでは並足、最後だけ駆ける
+    if (u.eng > 0.2) u.chT += DT;
+    if (u.chT > u.chLim) { startRally(u, '揉み合いになった。いったん離れて組み直せ'); return; }
+    if (u.balks >= Math.max(3, al.length * 0.25) && u.impacts < al.length * 0.2) { startRally(u, '馬が槍を嫌がる。引け!組み直せ'); return; }
+  } else if (u.order === 'rally') {
+    go = u.rp; sp = 5;
+    if (Math.hypot(u.rp.x - u.cx, u.rp.y - u.cy) < 1.5) { u.rallyT -= DT; if (u.rallyT <= 0) { u.order = 'shadow'; u.shadowSide = null; u.planT = -99; u.thinkAt = S.t; } }
+  } else if (u.order === 'pursue') {
+    var fl = soldiers.filter(function (s) { return s.side !== u.side && s.state === 'flee' && Math.hypot(s.x - u.cx, s.y - u.cy) < 45; });
+    if (fl.length) { go = { x: meanOf(fl, function (s) { return s.x; }), y: meanOf(fl, function (s) { return s.y; }) }; sp = 4; }
+    if (S.t - u.pursueT > 25 || !fl.length) startRally(u, '追うのはここまでだ。集まれ');
+  }
+  if (go) {
+    var gx = go.x - u.cx, gy = go.y - u.cy, gd = Math.hypot(gx, gy);
+    if (gd > 1) { var m = Math.min(sp, gd) * DT; u.cx += gx / gd * m; u.cy += gy / gd * m; u.face += clamp(angDiff(u.face, Math.atan2(gy, gx)), -0.04, 0.04); }
+    else if (v) u.face += clamp(angDiff(u.face, Math.atan2(v.cy - u.cy, v.cx - u.cx)), -0.03, 0.03);
+  }
 }
 function closeRanks() {
   // 前の列が倒れたら、後ろの者が前へ詰める
   units.forEach(function (u) {
     if (u.free) return;
     var files = {};
-    soldiers.forEach(function (s) { if (s.unit === u.id && s.state === 'ok') (files[s.file] = files[s.file] || []).push(s); });
+    soldiers.forEach(function (s) { if (s.unit === u.id && s.state === 'ok') { if (s.withdrawn || s.intent === 'withdraw') s.rk = 99; else (files[s.file] = files[s.file] || []).push(s); } });
     Object.keys(files).forEach(function (f) {
       var L = files[f].sort(function (a, b) { return a.ord - b.ord; });
       // 最前列の疲れた者・深手の者は、後ろの元気な者と入れ替わる(深手ならいつでも、疲れなら息継ぎの間に)
@@ -274,6 +424,81 @@ function closeRanks() {
 }
 
 /* --- 兵ひとりの判断と動き --- */
+/* --- 兵の頭:まわりを見て、いまやるべきことを決める(0.3秒ごと) --- */
+function think(s, u) {
+  s.thinkAt = S.t + between(0.25, 0.45);
+  var dx = 0, dy = 0, nThr = 0, mnt = 0, near2 = 0, fall = null, fd = 2.3, help = null, hd = 9, R = TYPES[s.type].reach;
+  near(s.x, s.y, 8, function (o) {
+    if (o === s) return;
+    var ox = o.x - s.x, oy = o.y - s.y, d = Math.hypot(ox, oy) || 0.01;
+    if (o.side !== s.side) {
+      if (o.state !== 'ok') return;
+      var facing = Math.abs(angDiff(o.face, Math.atan2(-oy, -ox))) < 1.0;
+      var w = (o.target === s.id && o.act === 'wind' ? 3 : facing && d < TYPES[o.type].reach + 1 ? 2 : 0.5) / Math.max(1, d) * (o.mounted ? 2 : 1);
+      dx += ox / d * w; dy += oy / d * w;
+      if (d < 4 && facing) nThr++;
+      if (o.mounted && d < 9) mnt++;
+      // 隣の仲間に打ちかかろうとしていて、こちらには脇か背を見せている敵
+      if (!facing && o.target != null && o.target !== s.id && o.act === 'wind' && d < R + 0.3 && d < hd) { hd = d; help = o; }
+    } else if (o.state === 'ok') { if (d < 2.5) near2++; }
+    else if (o.state === 'fallen' && d < fd) { fd = d; fall = o; }
+  });
+  s.dangerA = Math.hypot(dx, dy) > 0.15 ? Math.atan2(dy, dx) : null;
+  s.pref = null; s.coverPos = null;
+  var it = 'hold', lab = null;
+  var hurt = s.w.torso >= 2 || s.w.head >= 2 || s.w.armR >= 2 || legW(s) >= 0.6 || s.disarmed;
+  if (!u.free && s.type !== 'cav' && (hurt || s.withdrawn)) { it = 'withdraw'; lab = s.withdrawn ? '列の後ろで傷をこらえている' : s.disarmed ? '武器を落とした。列の後ろへ下がる' : '深手を負った。列の後ろへ下がる'; }
+  else if (fall) {
+    var th = null, tdd = 3.2;
+    near(fall.x, fall.y, 3.2, function (o) { if (o.side !== s.side && o.state === 'ok') { var d = dist(o, fall); if (d < tdd) { tdd = d; th = o; } } });
+    if (th) { var ax = th.x - fall.x, ay = th.y - fall.y, aL = Math.hypot(ax, ay) || 1; s.coverPos = { x: fall.x + ax / aL * 0.8, y: fall.y + ay / aL * 0.8 }; s.pref = th.id; it = 'cover'; lab = '倒れた' + fall.name + 'の前に立ってかばう'; }
+  }
+  if (it === 'hold' && help) { s.pref = help.id; it = 'help'; lab = '仲間に打ちかかる敵の脇を突く'; }
+  if (it === 'hold' && !u.free && !s.mounted && ((nThr >= 2 && near2 === 0) || (mnt && near2 < 2))) { it = 'regroup'; lab = mnt ? '騎兵が来る。仲間の所へ寄る' : '囲まれそうだ。仲間の所へ戻る'; }
+  if (it === 'hold' && u.free && nThr >= 2) lab = '二人を一直線に並ばせて、同時に来させない';
+  s.intent = it; s.intentLabel = lab;
+}
+function thinkFlee(s) {
+  // 逃げる方向:敵(特に騎兵)から遠ざかり、味方の後ろへ。敵のいる方へは走らない
+  s.thinkAt = S.t + between(0.3, 0.6);
+  var home = s.side === 'blue' ? Math.PI / 2 : -Math.PI / 2, vx = Math.cos(home), vy = Math.sin(home);
+  near(s.x, s.y, 20, function (o) {
+    if (o.side === s.side || o.state !== 'ok') return;
+    var ox = s.x - o.x, oy = s.y - o.y, d = Math.hypot(ox, oy) || 0.1, w = (o.mounted ? 3 : 1) * 3 / (d + 1);
+    vx += ox / d * w; vy += oy / d * w;
+  });
+  s.fleeA = Math.atan2(vy, vx);
+}
+/* --- 馬の意思:槍や盾を構えて踏みとどまる人の壁には、馬は飛び込みたがらない --- */
+function horseBalk(s) {
+  var wall = 0;
+  near(s.x, s.y, 5.5, function (o) {
+    if (o.side === s.side || o.mounted || o.state !== 'ok') return;
+    var ox = o.x - s.x, oy = o.y - s.y, d = Math.hypot(ox, oy);
+    if (d > 5.5 || Math.abs(angDiff(s.face, Math.atan2(oy, ox))) > 0.6) return;
+    if (Math.abs(angDiff(o.face, Math.atan2(-oy, -ox))) < 1.1 && fearRatio(o) < 0.7) wall += o.type === 'spear' ? 1.5 : 1;
+  });
+  if (wall < 2) return;
+  var p = (1 - s.horse.train) * 2.4 * Math.min(1, wall / 5) * (1 + s.horse.fear) * 0.2;
+  if (rnd() < p) { s.balkT = between(0.8, 1.6); s.balkDir = rnd() < 0.5 ? -1 : 1; s.vx *= 0.35; s.vy *= 0.35; s.horse.fear += 0.15; units[s.unit].balks++; pop(s, '馬が嫌がった', '#ffd06b'); }
+}
+function horseHit(d, a, q, how) {
+  var h = d.horse, v = q * 1.1 - 0.12, sev = v < 0.3 ? 0 : v < 0.8 ? 1 : v < 1.3 ? 2 : 3;
+  if (sev === 0) { pop(d, '馬をかすめた', '#d8dde2'); return; }
+  h.w += sev; h.fear += [0, 0.2, 0.4, 0.7][sev]; d.flash = 0.2; vfx('blood', d, a, Math.min(2, sev));
+  log(a, (how || MOVES[a.move].name) + ' → ' + d.name + 'の馬に' + SEV[sev], 'hit'); pop(d, '馬に' + SEV[sev], '#ff9a6b');
+  if (h.w >= 3 || sev === 3) horseDown(d, a);
+  else if (sev >= 2 && rnd() < 0.5) { d.boltT = between(1.5, 3); pop(d, '馬が暴れた', '#ffd06b'); }
+}
+function horseDown(d, a) {
+  d.horse.alive = false; d.mounted = false; d.boltT = 0; d.balkT = 0;
+  S.items.push({ x: d.x + Math.cos(d.face + 1.57) * 0.7, y: d.y + Math.sin(d.face + 1.57) * 0.7, a: d.face, kind: 'horse', look: look(d), t: S.t });
+  d.state = 'fallen'; d.prev = 'ok'; d.fallT = between(2, 3.5); d.act = null; d.vx *= 0.3; d.vy *= 0.3;
+  if (rnd() < 0.35) d.w.legL = Math.max(d.w.legL, 1);
+  d.fear = Math.min(1.6, d.fear + 0.2); S.tally.fall++;
+  log(a, d.name + 'の馬が倒れ、' + d.name + 'は投げ出された', 'bad'); pop(d, '馬が倒れた', '#ff7a5c');
+}
+
 function stepSoldiers() {
   rebuild();
   S.downs = soldiers.filter(function (s) { return s.state === 'down'; });
@@ -281,7 +506,7 @@ function stepSoldiers() {
   soldiers.forEach(function (s) { if (s.act === 'wind' && s.target != null) soldiers[s.target].thrNext++; });
   for (var i = 0; i < soldiers.length; i++) {
     var s = soldiers[i]; if (!alive(s)) continue;
-    var u = units[s.unit], T = TYPES[s.type], off = u.officer != null ? soldiers[u.officer] : null;
+    var u = units[s.unit], T = s.type === 'cav' && !s.mounted ? TYPES.dis : TYPES[s.type], off = u.leader != null ? soldiers[u.leader] : null;
     var e = null, ed = 1e9, allies = 0, foes = 0, fleeing = 0;
     near(s.x, s.y, 9, function (o) {
       if (o === s) return;
@@ -304,9 +529,8 @@ function stepSoldiers() {
       continue;
     }
     if (s.state === 'flee') {
-      var home = s.side === 'blue' ? 1 : -1, vx = 0, vy = home;
-      if (e && ed < 20) { vx += (s.x - e.x) / ed * 1.2; vy += (s.y - e.y) / ed * 0.6; }
-      var l = Math.sqrt(vx * vx + vy * vy) || 1;
+      if (S.t >= (s.thinkAt || 0)) thinkFlee(s);
+      var vx = Math.cos(s.fleeA), vy = Math.sin(s.fleeA), l = 1;
       sp = T.run * (1 - 0.45 * s.fat) * (1 - 0.7 * legW(s));
       s.bal = Math.min(1, s.bal + 0.3 * DT);
       tx = s.x + vx / l * 5; ty = s.y + vy / l * 5; wantFace = Math.atan2(vy, vx);
@@ -322,8 +546,9 @@ function stepSoldiers() {
         if (s.ordSeen !== u.order) { s.ordSeen = u.order; s.ordAt = S.t + s.lag * (s.engaged ? 1.5 + 2.5 * s.aggr : 1) * between(0.6, 1.8); if (u.order === 'rally') { var ra = rnd() * 6.283, rr = between(2, 8); s.rjx = Math.cos(ra) * rr; s.rjy = Math.sin(ra) * rr; } }
         if (S.t >= s.ordAt) s.myOrder = u.order;
         if (s.sr !== s.srWant && S.t >= s.srAt) s.sr = s.srWant;
+        if (s.sf !== s.sfWant && S.t >= s.sfAt) s.sf = s.sfWant;
       }
-      var slot = u.free ? null : slotPos(u, s), goal = null;
+      var slot = u.free || (s.type === 'cav' && !s.mounted) ? null : slotPos(u, s), goal = null;
       if (s.mounted && s.myOrder === 'rally') { e = null; ed = 1e9; }
       if (slot) {
         // 持ち場はおおよそ。規律の低い者ほどゆるく、勇ましい者は前へ、怖い者は後ろへ下がりがち(列はでこぼこになる)
@@ -339,9 +564,21 @@ function stepSoldiers() {
         if (e && e.state === 'ok' && ed < 10) wantFace = Math.atan2(e.y - s.y, e.x - s.x); // 近くの敵から目を離さない
         else if (gd > 2.5) wantFace = Math.atan2(goal.y - s.y, goal.x - s.x); // 遠くへ動くときは進む方を向いて歩く
       }
+      if (S.t >= (s.thinkAt || 0)) think(s, u);
+      var guard = u.free ? null : guarding(s, u);
+      if (slot) {
+        if (s.intent === 'withdraw') { var rp = slotPos(u, { sf: s.sf, sr: -halfD(u) - 1.3 }); goal = rp; tx = rp.x; ty = rp.y; s.settled = false; if (Math.hypot(rp.x - s.x, rp.y - s.y) < 1.2) s.withdrawn = true; }
+        else if (s.intent === 'cover' && s.coverPos) { tx = s.coverPos.x; ty = s.coverPos.y; }
+        else if (s.intent === 'regroup' && goal) { tx = goal.x; ty = goal.y; s.settled = false; }
+        if (guard != null) { wantFace = guard; if (!s.intentLabel) s.intentLabel = '騎兵に備えて向き直った'; }
+        else if (s.dangerA != null && e && ed < 10) wantFace = s.dangerA; // いちばん危ない方を向く(打ちかかってくる者・騎兵ほど重く見る)
+      }
       var reach = T.reach;
-      var easing = !u.free && s.ph === 'ease';
-      if (easing && e && ed < reach + 3) {
+      var easing = !u.free && s.ph === 'ease', pf = null;
+      if (s.mounted && s.myOrder === 'pursue') { var pd = 16; near(s.x, s.y, 16, function (o) { if (o.side !== s.side && o.state === 'flee') { var d = dist(s, o); if (d < pd) { pd = d; pf = o; } } }); }
+      if (pf) { tx = pf.x; ty = pf.y; sp = T.run * 0.75; wantFace = Math.atan2(pf.y - s.y, pf.x - s.x); s.engaged = dist(s, pf) < reach; }
+      else if (s.intent === 'withdraw' && e && ed < reach + 0.35) { s.engaged = true; wantFace = Math.atan2(e.y - s.y, e.x - s.x); sp = T.walk * 0.8; }
+      else if (easing && e && ed < reach + 3) {
         // 息継ぎ:隊の位置まで下がり、盾を構えて相手から目を離さない
         s.engaged = ed < reach + 0.35; wantFace = Math.atan2(e.y - s.y, e.x - s.x); sp = T.walk * 0.7;
       } else if (e && (e.state === 'ok' || e.state === 'fallen') && ed < reach + 0.35) {
@@ -350,6 +587,7 @@ function stepSoldiers() {
         var keep = s.type === 'spear' ? 2.0 : s.mounted ? 1.4 : 1.5;
         var gap = ed - keep;
         if (gap < -0.2 && !behindFree(s, wantFace)) gap = 0;
+        if (goal && !u.free && gap > 0 && Math.hypot(goal.x - s.x, goal.y - s.y) > 2.2) gap = 0; // 列から飛び出して孤立しない
         tx = s.x + (e.x - s.x) / ed * gap * 0.6; ty = s.y + (e.y - s.y) / ed * gap * 0.6;
         sp = T.walk * 0.6;
         // 二人目がいれば、相手が一直線に並ぶ位置へ回り込む(同時に来させない)。腕の立つ者ほど上手い
@@ -359,13 +597,20 @@ function stepSoldiers() {
           var px = e.x + lx / ll * keep, py = e.y + ly / ll * keep, w2 = clamp(s.skill * 1.2 - 0.2, 0, 0.9);
           tx = tx * (1 - w2) + px * w2; ty = ty * (1 - w2) + py * w2; sp = T.walk * (0.6 + 0.5 * s.skill);
         }
-      } else if (e && e.state === 'ok' && ed < (s.mounted ? 14 : u.free ? 30 : 5)) {
+      } else if (e && e.state === 'ok' && ed < (s.mounted ? (s.myOrder === 'charge' ? 14 : 0) : u.free ? 30 : 5)) {
         var k = u.free || s.mounted ? 1 : clamp(1.1 - s.disc, 0.25, 0.8);
         var gx = e.x - (e.x - s.x) / ed * reach * 0.85, gy = e.y - (e.y - s.y) / ed * reach * 0.85;
         tx = tx * (1 - k) + gx * k; ty = ty * (1 - k) + gy * k; wantFace = Math.atan2(e.y - s.y, e.x - s.x);
         sp = s.mounted && s.myOrder === 'charge' ? T.run : T.walk * (u.free ? 0.8 : 1.3);
       } else if (s.mounted && s.myOrder === 'charge') sp = T.run;
       else if (goal && Math.hypot(goal.x - s.x, goal.y - s.y) > 3) sp = s.mounted && s.myOrder === 'rally' ? T.run * between(0.6, 0.85) : T.walk * 1.6;
+      if (s.mounted && s.horse) {
+        var hs = s.horse; hs.fear = Math.max(0, hs.fear - 0.05 * DT);
+        if (s.balkT > 0) { s.balkT -= DT; wantFace = s.face + s.balkDir * 1.4; sp = 1.2; tx = s.x + Math.cos(wantFace) * 3; ty = s.y + Math.sin(wantFace) * 3; s.impacted = true; s.intentLabel = '馬が槍を嫌がって止まった'; }
+        else if (s.boltT > 0) { s.boltT -= DT; var ba = s.dangerA != null ? s.dangerA + Math.PI : s.face; tx = s.x + Math.cos(ba) * 6; ty = s.y + Math.sin(ba) * 6; sp = T.run; wantFace = ba; s.act = null; s.intentLabel = '馬が暴れて言うことを聞かない'; }
+        else if (Math.hypot(s.vx, s.vy) > 2.5 && S.t >= (s.balkCheck || 0)) { s.balkCheck = S.t + 0.2; horseBalk(s); }
+        if (hs.fear > 0.9 && !(s.boltT > 0)) { s.boltT = between(2, 3.5); hs.fear = 0.5; pop(s, '馬が暴れた', '#ffd06b'); }
+      }
       if (s.mounted && e && e.state === 'ok' && ed < 1.6 && !s.impacted && Math.hypot(s.vx, s.vy) > 3) chargeHit(s, e);
       fight(s);
       // 心
@@ -376,7 +621,7 @@ function stepSoldiers() {
       if (fleeing) df += 0.3 * fleeing / (fleeing + Math.min(allies, 25) + 1) * DT;
       df += 0.012 * woundSum(s) * (u.free ? 0.4 : 1) * DT;
       if (s.disarmed) df += 0.04 * DT;
-      df += (1 - s.stam) * 0.02 * DT;
+      df += (1 - s.stam) * 0.007 * DT;
       if (allies >= 20) df -= 0.003 * DT;
       if (!u.free && s.ph === 'ease') df -= 0.004 * DT;
       if (off && off !== s && off.state === 'ok' && dist(off, s) < 14 && s.fear > 0.15) df -= 0.006 * DT;
@@ -384,7 +629,9 @@ function stepSoldiers() {
       s.fear = clamp(s.fear + df, 0, 1.6);
       if (s.state === 'ok' && s.fear > s.courage + 0.3 * s.disc + (off && off.state === 'ok' && off !== s ? 0.08 : 0)) flee(s);
       // 息(すぐ戻る)と疲れ(ゆっくり溜まる)
-      if (!s.act || s.act === 'guard') s.stam = Math.min(1, s.stam + (s.engaged ? 0.06 : 0.14) * DT * (1 - 0.5 * s.fat) * (1 - Math.min(0.7, 0.35 * s.bleed)));
+      // 敵と向き合って盾を構え、受け、押されているだけでも息は減っていく。離れれば戻る
+      if (s.engaged && !u.free) s.stam = Math.max(0, s.stam - (0.011 + 0.012 * s.fat) * (1.25 - 0.5 * s.str) * DT);
+      else if (!s.act || s.act === 'guard') s.stam = Math.min(1, s.stam + (s.engaged ? 0.06 : 0.14) * DT * (1 - 0.5 * s.fat) * (1 - Math.min(0.7, 0.35 * s.bleed)));
       if (s.act !== 'stagger' && s.act !== 'wind') s.bal = Math.min(1, s.bal + 0.16 * DT * (0.5 + 0.5 * s.stam) * (1 - 0.6 * legW(s)) * (!u.free && !behindFree(s, s.face) ? 2.2 : 1)); // 体勢は少しずつ立て直す(後ろの仲間が背中を支えてくれると早い)
       s.fat = clamp(s.fat + (s.engaged ? 0.004 : sp > T.walk * 1.4 ? 0.002 : -0.003) * DT, 0, 1);
     }
@@ -486,6 +733,7 @@ function fight(s) {
     if (o.target != null && o.target !== s.id && o.act === 'wind') sc += 1.2;
     if (o.state === 'ok' && Math.abs(angDiff(o.face, Math.atan2(s.y - o.y, s.x - o.x))) > 1.2) sc += 2;
     if (o.target === s.id) sc += 0.6;
+    if (o.id === s.pref) sc += 2.5;
     if (sc > bs) { bs = sc; best = o; }
   });
   if (s.disarmed) { // 武器を落とした:盾で押すくらいしかできない
@@ -495,6 +743,7 @@ function fight(s) {
   // 隙を見たら迷わず打ち込む。そうでなければ構えて機を待つ
   var open = isOpen(best);
   if (open && !units[best.unit].free && !best.mounted && best.state === 'ok' && best.act === 'recover' && best.bal >= 0.4 && best.act !== 'stagger' && flanked(best)) open = false; // 隊列の中では、打ち込んだ直後の隙を隣がかばう
+  if (s.intent === 'withdraw' && !open && !s.counter) { s.act = 'guard'; s.actT = 0.3; return; }
   if (!units[s.unit].free && s.ph === 'ease' && !open && !s.counter) { s.act = 'guard'; s.actT = 0.2; return; }
   var line = !units[s.unit].free && !s.mounted;
   var urge = 0.35 + 0.9 * s.aggr + (open ? (line ? 1.6 : 4) : 0) + (s.counter ? 2 : 0) - (1 - s.stam) * 1.4;
@@ -603,8 +852,9 @@ function release(a) {
     log(a, '盾打ち → ' + d.name + 'の体勢が崩れた', 'bad'); pop(d, '体勢が崩れた', '#ffd06b'); checkFall(d, a); return;
   }
   // 当たった:どこに、どれだけ深く入ったか(腕前・力・相手の無防備さ − 鎧)
-  var loc = pickLoc(M.loc, leftSide), armor = loc === 'head' ? d.helm : loc === 'torso' ? d.armor : loc.charAt(0) === 'a' ? d.armor * 0.6 : d.armor * 0.45;
   var q = (0.55 + 0.45 * a.skill) * (0.6 + 0.6 * a.str) * (1 - 0.5 * wv(a.w.armR)) * (1 - 0.3 * a.fat) * between(0.5, 1.5) * (M.dmg / 30) * exposure(d, a) * (close ? 0.6 : 1) * (over ? 0.55 : 1);
+  if (d.mounted && d.horse && !a.mounted && rnd() < (a.type === 'spear' ? 0.45 : 0.25)) { a.stats.hit++; horseHit(d, a, q); return; } // 歩兵はまず馬を狙う
+  var loc = pickLoc(M.loc, leftSide), armor = loc === 'head' ? d.helm : loc === 'torso' ? d.armor : loc.charAt(0) === 'a' ? d.armor * 0.6 : d.armor * 0.45;
   a.stats.hit++;
   wound(d, a, loc, q - armor * 0.9, side, M.name);
 }
@@ -656,9 +906,9 @@ function down(d, a, loc, how) {
   near(d.x, d.y, 5, function (o) { if (o.side === d.side && o.state === 'ok') shock(o, 0.04 * (1 - 0.45 * o.courage)); });
 }
 function chargeHit(r, d) {
-  r.impacted = true;
+  r.impacted = true; units[r.unit].impacts++;
   var from = Math.abs(angDiff(d.face, Math.atan2(r.y - d.y, r.x - d.x)));
-  if (d.type === 'spear' && from < 0.9 && d.state === 'ok' && rnd() < 0.55) { r.vx *= 0.2; r.vy *= 0.2; wound(r, d, 'torso', between(0.9, 1.8) - r.armor * 0.6, 'front', '槍ぶすま'); r.bal -= 0.6; checkFall(r, d); return; }
+  if (d.type === 'spear' && from < 0.9 && d.state === 'ok' && rnd() < 0.55) { r.vx *= 0.2; r.vy *= 0.2; r.bal -= 0.4; horseHit(r, d, between(0.8, 1.6), '槍ぶすま'); if (r.state === 'ok') checkFall(r, d); return; }
   vfx('dust', d, null, 1.6); d.bal -= 0.75; push(d, r, 1.2); d.fear = Math.min(1.6, d.fear + 0.25);
   // 横や背後から馬に突っ込まれると、周りの者も浮き足立つ(前を向いて戦っている最中なら、なおさら)
   near(d.x, d.y, 7, function (o) {
@@ -701,14 +951,13 @@ function flee(s) {
 function step() {
   for (var i = 0; i < soldiers.length; i++) { var o = soldiers[i]; o.px = o.x; o.py = o.y; o.pf = o.face; }
   S.t += DT;
-  if (S.scene === 'battle' && !S.cavGo && S.t >= 90) startCav(true);
   stepUnits(); stepSoldiers();
   if (Math.round(S.t / DT) % 20 === 0) closeRanks();
   if (S.fx.length > 400) S.fx.splice(0, S.fx.length - 400);
   S.pops = S.pops.filter(function (p) { return S.t - p.t < 1.1; });
 }
 function startCav(auto) {
-  if (S.cavGo || S.scene !== 'battle') return; S.cavGo = true; units[2].order = 'charge';
+  if (S.cavGo || S.scene !== 'battle') return; S.cavGo = true; units[2].forced = true; units[2].thinkAt = S.t;
   document.getElementById('cav').disabled = true;
   feed(auto ? '赤の騎兵が動き出した' : '赤の騎兵が側面へ回り込む', '');
 }
@@ -1046,6 +1295,13 @@ function drawLying(o, v, L, lod, k, hl) {
 function drawItem(it, s, lod) {
   var x = sx(it.x), y = sy(it.y); if (x < -60 || y < -60 || x > S.cw + 60 || y > S.ch + 60) return;
   at(x, y, it.a, s); var L = it.look;
+  if (it.kind === 'horse') {
+    g.fillStyle = 'rgba(0,0,0,0.2)'; ell(0.1, 0.12, 1.0, 0.48); g.fill();
+    g.strokeStyle = L.horseD; g.lineWidth = 0.09; g.lineCap = 'round';
+    line(0.5, 0.25, 0.75, 0.75); line(0.3, 0.25, 0.4, 0.8); line(-0.5, 0.25, -0.7, 0.75); line(-0.6, 0.2, -0.35, 0.78);
+    g.fillStyle = L.horse; ell(0, 0, 0.95, 0.42); g.fill(); ell(1.15, -0.15, 0.4, 0.13, -0.35); g.fill(); ell(1.5, -0.3, 0.24, 0.1, -0.3); g.fill();
+    g.fillStyle = L.tunic; ell(-0.05, -0.05, 0.36, 0.3); g.fill(); return;
+  }
   if (it.kind === 'shield') { g.fillStyle = 'rgba(0,0,0,0.22)'; ell(0.04, 0.05, L.R, L.R); g.fill(); paintShield(L.R, L.R, L, lod); }
   else { var o = { type: it.kind === 'spear' ? 'spear' : it.kind === 'cav' ? 'cav' : 'sword' }; drawWeapon(o, { hx: 0, hy: 0, wa: 0 }, L, lod, 0); }
 }
@@ -1204,6 +1460,7 @@ function stateOf(s) {
   if (s.act === 'recover') return ['打ち込んだあと', ''];
   if (s.defUntil > S.t) return ['受けている', ''];
   if (s.disarmed) return ['武器を落とした', 'bad'];
+  if (s.intentLabel) return [s.intentLabel, 'go'];
   if (s.engaged) return ['間合いの中', ''];
   return ['隊列にいる', ''];
 }
