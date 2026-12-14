@@ -54,6 +54,20 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #feed li.def { border-left: 3px solid #8fb7ff; }
 #feed li.hit { border-left: 3px solid #ff5a3c; }
 #feed li.cmd { border-left: 3px solid var(--gold); }
+#feed li.ai { border-left: 3px solid #b79cff; background: rgba(48,36,78,.92); }
+.act.ai { border-color: #b79cff; color: #e8ddff; }
+.act.ai.on { background: #6d55b8; border-color: #6d55b8; color: #fff; font-weight: 700; }
+#aip { position: fixed; left: 10px; top: 112px; z-index: 5; width: min(300px, calc(100vw - 20px)); background: rgba(31,30,44,.94); color: var(--paper); border: 1px solid rgba(183,156,255,.45); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+#aip[hidden] { display: none; }
+#aip .aih { display: flex; align-items: baseline; gap: 8px; }
+#aip .aih b { font-size: 15px; color: #e8ddff; }
+#aip .aih span { font-size: 11px; color: #a9a3bd; }
+#aip .aih .x { margin-left: auto; color: #a9a3bd; }
+#aip .aig { display: flex; flex-wrap: wrap; gap: 6px; }
+#aip .grp button[aria-pressed="true"] { background: #b79cff; color: #1f1a33; }
+#aist { font-size: 12px; color: #c9c0e6; min-height: 1em; }
+#aith q { display: block; font-size: 13px; line-height: 1.55; color: #fff; quotes: "「" "」"; }
+#aith em { display: block; font-style: normal; font-size: 12px; color: #ffb3a6; margin-top: 4px; }
 #card .epi { margin-top: 8px; padding: 6px 8px; border-left: 3px solid #8a2a1e; background: rgba(60,40,20,.06); font-size: 12.5px; line-height: 1.6; color: #3a3128; }
 @keyframes in { from { opacity: 0; transform: translateY(6px); } }
 @media (max-width: 680px) { #feed { width: 56vw; } #feed li { font-size: 11px; } }
@@ -66,12 +80,21 @@ button { font: inherit; color: inherit; cursor: pointer; }
   <span id="clock">0:00</span>
   <div class="grp"><button id="play" aria-label="止める">❚❚</button><button data-sp="0.25">×¼</button><button data-sp="0.5" aria-pressed="true">×½</button><button data-sp="1">×1</button><button data-sp="2">×2</button><button data-sp="4">×4</button><button data-sp="8">×8</button></div>
   <button class="act hot" id="cav" hidden>騎兵で側面を突く</button>
+  <button class="act ai" id="aibtn" hidden>AI指揮官</button>
   <div class="grp" role="group" aria-label="色分け"><button data-col="side" aria-pressed="true">軍</button><button data-col="fear">恐怖</button><button data-col="stam">息</button><button data-col="bal">体勢</button><button data-col="heat">激しさ</button></div>
   <button class="act" id="again">やり直す</button>
 </header>
 <canvas id="cv"></canvas>
 <div id="count"></div>
 <section id="card"></section>
+<section id="aip" hidden>
+  <div class="aih"><b>AI指揮官</b><span>将軍にAIを乗り移らせる</span><button class="x" id="aix" aria-label="閉じる">×</button></div>
+  <div class="aig"><div class="grp" role="group" aria-label="どちらの軍"><button data-ais="red">赤・攻め</button><button data-ais="blue">青・守り</button></div>
+  <div class="grp" role="group" aria-label="性格"><button data-aip="careful">慎重</button><button data-aip="bold">果敢</button><button data-aip="sly">狡猾</button></div>
+  <div class="grp" role="group" aria-label="頭脳"><button data-aib="4B">賢い</button><button data-aib="1.7B">軽い</button></div></div>
+  <button class="act hot" id="aigo">乗り移らせる</button>
+  <div id="aist"></div><div id="aith"></div>
+</section>
 <ul id="feed"></ul>
 <script>
 (function () {
@@ -171,11 +194,11 @@ function setup(seed) {
     var blue = makeUnit('blue', 'spear', 102, 95, -Math.PI / 2, 30, 10, 1.0, 1.1);
     var red = makeUnit('red', 'sword', 100, 55, Math.PI / 2, 30, 10, 1.1, 1.2);
     var cav = makeUnit('red', 'cav', 30, 68, 0, 15, 4, 2.0, 2.8);
-    red.order = 'advance'; red.target = blue.id;
+    red.order = AI.on && AI.side === 'red' ? 'hold' : 'advance'; red.target = blue.id;
     cav.order = 'wait'; cav.target = blue.id;
-    cavBtn.hidden = false; cavBtn.disabled = false;
+    cavBtn.hidden = AI.on && AI.side === 'red'; cavBtn.disabled = false;
   }
-  renderCard(); fit();
+  aiSetup(); aiPanel(); renderCard(); fit();
 }
 
 /* --- 近くの兵 --- */
@@ -319,7 +342,7 @@ function stepUnits() {
     leadership(u, al);
     if (S.t >= u.thinkAt) {
       var dt = S.t - (u.lastThink || S.t); u.lastThink = S.t; u.thinkAt = S.t + between(0.8, 1.3);
-      if (u.leader != null) { if (u.plan) planMind(u, al); if (u.type === 'cav') { if (!u.plan) cavMind(u, al); } else footMind(u, al, dt); }
+      if (u.leader != null) { if (u.plan) planMind(u, al); if (u.type === 'cav') { if (!u.plan && !u.ai) cavMind(u, al); } else footMind(u, al, dt); }
     }
     moveUnit(u, al);
   });
@@ -344,7 +367,7 @@ function footMind(u, al, dt) {
   if (u.phase === 'press') {
     if (u.eng > 0.08) {
       u.pressT += dt;
-      if (u.pressT > 6) {
+      if (u.pressT > 6 && S.t >= (u.allIn || 0)) {
         if (me < 0.42) ease(u, true, '息が切れた。一歩引け、息を整えろ');
         else if (me < 0.62 && es > me + 0.15) ease(u, true, '向こうのほうが元気だ。いったん引いて息を整えろ');
         else if (fm > 0.72 && fm > ef + 0.15) ease(u, true, '浮き足立っている。引いて落ち着け');
@@ -484,6 +507,7 @@ function startRally(c, why) {
 function moveUnit(u, al) {
   var fx = Math.cos(u.face), fy = Math.sin(u.face);
   if (u.type !== 'cav') {
+    if (u.retreat > 0) { var rb = Math.min(u.retreat, 0.7 * DT); u.cx -= fx * rb; u.cy -= fy * rb; u.retreat -= rb; if (u.retreat <= 0) u.phase = 'press'; return; } // 本陣の命令で、列を崩さずに下がる
     if (u.phase === 'ease' && u.easeBack > 0) { var b = Math.min(u.easeBack, 0.8 * DT); u.cx -= fx * b; u.cy -= fy * b; u.easeBack -= b; return; }
     if (u.pushOn > 0 && u.eng < 0.15) { var p = Math.min(u.pushOn, 0.9 * DT); u.cx += fx * p; u.cy += fy * p; u.pushOn -= p; }
     if (u.plan === 'yield' && u.eng * al.length >= 15 && u.back < 9) {
@@ -522,7 +546,7 @@ function moveUnit(u, al) {
     if (u.balks >= Math.max(3, al.length * 0.25) && u.impacts < al.length * 0.2) { startRally(u, '馬が槍を嫌がる。引け!組み直せ'); return; }
   } else if (u.order === 'rally') {
     go = u.rp; sp = 5;
-    if (Math.hypot(u.rp.x - u.cx, u.rp.y - u.cy) < 1.5) { u.rallyT -= DT; if (u.rallyT <= 0) { u.order = u.plan ? 'wait' : 'shadow'; u.shadowSide = null; u.planT = -99; u.thinkAt = S.t; } }
+    if (Math.hypot(u.rp.x - u.cx, u.rp.y - u.cy) < 1.5) { u.rallyT -= DT; if (u.rallyT <= 0) { u.order = u.plan || u.ai ? 'wait' : 'shadow'; u.shadowSide = null; u.planT = -99; u.thinkAt = S.t; } }
   } else if (u.order === 'pursue') {
     var fl = soldiers.filter(function (s) { return s.side !== u.side && s.state === 'flee' && Math.hypot(s.x - u.cx, s.y - u.cy) < 45; });
     if (fl.length) { go = { x: meanOf(fl, function (s) { return s.x; }), y: meanOf(fl, function (s) { return s.y; }) }; sp = 4; }
@@ -1183,7 +1207,7 @@ function flee(s) {
 function step() {
   for (var i = 0; i < soldiers.length; i++) { var o = soldiers[i]; o.px = o.x; o.py = o.y; o.pf = o.face; }
   S.t += DT;
-  stepUnits(); stepSoldiers();
+  aiTick(); stepUnits(); stepSoldiers();
   if (Math.round(S.t / DT) % 20 === 0) closeRanks();
   if (S.fx.length > 400) S.fx.splice(0, S.fx.length - 400);
   S.pops = S.pops.filter(function (p) { return S.t - p.t < 1.1; });
@@ -1192,6 +1216,214 @@ function startCav(auto) {
   if (S.cavGo || S.scene !== 'battle') return; S.cavGo = true; units[2].forced = true; units[2].thinkAt = S.t;
   document.getElementById('cav').disabled = true;
   feed(auto ? '赤の騎兵が動き出した' : '赤の騎兵が側面へ回り込む', '');
+}
+
+/* --- AI指揮官:言葉のAIが将軍に乗り移る。戦場の報告を読んで命令を考え、命令は伝令が馬で走って届ける --- */
+var AI = { on: false, side: 'red', persona: 'bold', brain: (navigator.deviceMemory || 4) >= 8 ? '4B' : '1.7B', eng: null, busy: false, nextAt: 0, hist: [], runners: [], hq: null, think: '', shout: '', ms: 0, err: '', st: '' };
+var PERSONA = {
+  careful: { name: '慎重', text: 'あなたは慎重な将。兵を無駄死にさせない。勝ちが見えるまでは守りを固め、敵が疲れて隙を見せるのを待つ。' },
+  bold: { name: '果敢', text: 'あなたは果敢な将。好機と見れば迷わず攻める。勢いを大事にし、押せるときに押し切る。' },
+  sly: { name: '狡猾', text: 'あなたは狡猾な将。正面のぶつかり合いより、騎兵で敵の脇や背後を脅かして敵に列を割かせ、揺さぶって崩す。' }
+};
+var FOOT_ORD = { '前進して戦え': 'advance', 'その場で構えて待て': 'hold', '下がって立て直せ': 'fallback', '総がかりで押せ': 'all' };
+var CAV_ORD = { '待て': 'wait', '敵の西の脇へ回れ': 'west', '敵の東の脇へ回れ': 'east', '敵の背後へ回れ': 'rear', '突撃せよ': 'charge', '離れて組み直せ': 'rally', '逃げる敵を追え': 'pursue' };
+function keyOf(map, v) { for (var k in map) if (map[k] === v) return k; return ''; }
+function aiUnits(side) { var f = null, c = null; units.forEach(function (u) { if (u.side !== side || u.free) return; if (u.type === 'cav') { if (!c) c = u; } else if (!f) f = u; }); return { foot: f, cav: c }; }
+function enemyFoot(u) { var best = null, bd = 1e9; units.forEach(function (v) { if (v.side === u.side || v.type === 'cav' || v.free || !unitAlive(v).length) return; var d = Math.hypot(v.cx - u.cx, v.cy - u.cy); if (d < bd) { bd = d; best = v; } }); return best; }
+function aiSetup() {
+  AI.runners = []; AI.hist = []; AI.nextAt = 1; AI.think = ''; AI.shout = ''; AI.err = '';
+  units.forEach(function (u) { u.ai = AI.on && S.scene === 'battle' && u.side === AI.side && !u.free; });
+  var my = aiUnits(AI.side).foot; AI.hq = null;
+  if (my) { var bx = -Math.cos(my.face), by = -Math.sin(my.face); AI.hq = { x: clamp(my.cx + bx * 22 - by * 22, 6, W - 6), y: clamp(my.cy + by * 22 + bx * 22, 6, H - 6) }; }
+}
+function dirWord(dx, dy) { var k = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)); return ['東', '南東', '南', '南西', '西', '北西', '北', '北東'][(k + 8) % 8]; }
+function stamWord(x) { return x > 0.75 ? '元気' : x > 0.55 ? 'やや疲れている' : x > 0.35 ? '疲れている' : '息が上がっている'; }
+function fearWord(x) { return x < 0.35 ? '落ち着いている' : x < 0.6 ? 'やや動揺している' : x < 0.85 ? '浮き足立っている' : '崩れかけている'; }
+function sideDir(v, k) { var a = k === 'rear' ? v.face + Math.PI : k === 'right' ? v.face + Math.PI / 2 : v.face - Math.PI / 2; return dirWord(Math.cos(a), Math.sin(a)); }
+function unitWords(u, mine) {
+  var all = soldiers.filter(function (o) { return o.unit === u.id; }), ok = all.filter(function (o) { return o.state === 'ok'; });
+  var fl = all.filter(function (o) { return o.state === 'flee'; }).length, gone = all.filter(function (o) { return o.state === 'gone'; }).length, fallen = all.filter(function (o) { return o.state === 'dead' || o.state === 'down'; }).length;
+  var cav = u.type === 'cav', n = function (k) { return mine ? k : Math.round(k / 10) * 10 || k; };
+  var s = (cav ? '騎兵' : u.name) + '(はじめ' + all.length + (cav ? '騎' : '人') + '):戦える者' + (mine ? '' : 'およそ') + n(ok.length) + '、倒れた者' + n(fallen) + '、逃げた者' + n(fl + gone) + '。';
+  if (fl + gone > all.length * 0.3 && fl > 3) s += '崩れて逃げ出している者が多い。';
+  if (ok.length) {
+    var e = enemyFoot(u), ed = e ? Math.max(0, Math.hypot(e.cx - u.cx, e.cy - u.cy) - halfD(u) - halfD(e)) : 0;
+    if (!cav) s += u.eng > 0.25 ? (mine ? '' : '正面で') + '激しく斬り合っている。' : u.eng > 0.05 ? '前列が' + (mine ? '敵' : '味方') + 'と触れ合っている。' : mine && e ? '敵まで' + Math.round(ed) + 'm。' : '';
+    s += '息は' + stamWord(meanOf(ok, function (o) { return o.stam; })) + '。' + fearWord(meanOf(ok, fearRatio)).replace('いる', 'いる様子') + '。';
+    if (u.guard && Object.keys(u.guard.sides).length) s += '騎兵に備えて' + Object.keys(u.guard.sides).map(function (k) { return sideDir(u, k); }).join('と') + 'を向いた列がある(そのぶん正面が薄い)。';
+    if (cav) { var w = { wait: '待機している', shadow: '敵の' + (u.shadowSide ? sideDir(units[u.target], u.shadowSide) + '側' : '') + (u.wps && u.wi >= u.wps.length - 1 && Math.hypot(upos(units[u.target], u.wps[u.wi][0], u.wps[u.wi][1]).x - u.cx, upos(units[u.target], u.wps[u.wi][0], u.wps[u.wi][1]).y - u.cy) < 8 ? 'に着き、突撃の機をうかがっている' : 'へ回り込む途中(まだ着いていない)'), charge: '突撃している', rally: '離れて組み直している', pursue: '逃げる敵を追っている', engage: '敵とぶつかっている' }[u.order] || ''; if (w) s += 'いまは' + w + '。'; }
+    if (mine && !cav) s += 'いまは' + (u.retreat > 0 ? '下がっている' : S.t < (u.allIn || 0) ? '総がかりで押している' : u.order === 'advance' ? (u.phase === 'ease' ? '前進の命令の中、一歩引いて息を整えている' : '前進して戦っている') : '構えて待っている') + '。';
+  }
+  return s;
+}
+function aiReport() {
+  var me = aiUnits(AI.side), ref = me.foot, lines = [], m = Math.floor(S.t / 60), sec = Math.floor(S.t % 60);
+  lines.push('開戦から' + (m ? m + '分' : '') + sec + '秒。');
+  lines.push('【味方】');
+  [me.foot, me.cav].forEach(function (u) { if (!u) return; lines.push('・' + unitWords(u, true) + (u !== ref && ref ? '位置:' + (u.type === 'cav' ? '騎兵' : u.name) + 'は' + ref.name + 'の' + dirWord(u.cx - ref.cx, u.cy - ref.cy) + Math.round(Math.hypot(u.cx - ref.cx, u.cy - ref.cy)) + 'm。' : '')); });
+  lines.push('【敵】');
+  units.forEach(function (v) { if (v.side === AI.side || v.free) return; lines.push('・' + unitWords(v, false) + (ref ? '位置:' + ref.name + 'の' + dirWord(v.cx - ref.cx, v.cy - ref.cy) + Math.round(Math.hypot(v.cx - ref.cx, v.cy - ref.cy)) + 'm。' : '')); });
+  if (me.cav && ref) { var ef = enemyFoot(me.cav); if (ef) lines.push('・味方の騎兵から見て、敵の' + ef.name + 'は' + dirWord(ef.cx - me.cav.cx, ef.cy - me.cav.cy) + 'にいる。敵の' + ef.name + 'の背後は' + sideDir(ef, 'rear') + '側。'); }
+  if (AI.runners.length) lines.push('伝令が届けに走っている命令:' + AI.runners.map(function (r) { return r.label; }).join('、') + '。');
+  if (AI.hist.length) lines.push('あなたがこれまでに出した命令:' + AI.hist.slice(-3).map(function (h) { return Math.round(S.t - h.t) + '秒前「' + h.text + '」'; }).join('、') + '。');
+  return lines.join('\n');
+}
+function aiSystem() {
+  var me = aiUnits(AI.side);
+  return 'あなたは古代の会戦で' + sideName(AI.side) + '軍を率いる将軍です。' + PERSONA[AI.persona].text + '\n' +
+    (AI.side === 'red' ? 'あなたは攻め手。敵の槍兵を崩して戦場から追い払えば勝ち。時間をかけすぎてはいけない。' : 'あなたは守り手。この場を守り抜き、攻めてくる敵を崩せば勝ち。') + '\n' +
+    '知っておくこと:\n- 勝ち負けは全滅ではなく、どちらが先に崩れて逃げ出すかで決まる。兵は疲れると弱くなり、怯えが限界を超えると逃げる。\n- 長く押し続けると息が上がる。引いて息を整えるのも手。息が上がった敵は崩れやすい。\n' +
+    (me.cav ? '- 騎兵が槍兵の正面に突っ込んでも、馬が槍を嫌がって止まる。敵が正面で手一杯のとき、脇や背後を突くと強い。\n- 騎兵が脇や背後に回ると、敵は列を割いてそちらを向く。そのぶん正面が薄くなる。\n- 突撃のあとは揉み合いになりやすく、組み直してからでないと次の突撃は弱い。\n- 敵が崩れて逃げ出したら、騎兵で追えば逃げる敵を討ち取れる。\n' : '') +
+    '- 命令は伝令が馬で届けるので数秒かかる。命令をころころ変えると兵が混乱する。状況が変わらないなら、いまの命令と同じ言葉を選ぶ。\n地図は北が上。数秒おきに報告が届く。報告を読んで、次のJSONだけで答えてください。\n' +
+    '{"think":"見立てと狙い(40字以内)","foot":"歩兵への命令"' + (me.cav ? ',"cav":"騎兵への命令"' : '') + ',"shout":"兵への短い檄(20字以内)"}\n' +
+    '歩兵への命令は次から一つ:' + Object.keys(FOOT_ORD).join(' / ') + (me.cav ? '\n騎兵への命令は次から一つ:' + Object.keys(CAV_ORD).join(' / ') : '');
+}
+function aiSchema() {
+  var me = aiUnits(AI.side), p = { think: { type: 'string', maxLength: 60 }, foot: { type: 'string', enum: Object.keys(FOOT_ORD) } }, req = ['think', 'foot'];
+  if (me.cav) { p.cav = { type: 'string', enum: Object.keys(CAV_ORD) }; req.push('cav'); }
+  p.shout = { type: 'string', maxLength: 30 }; req.push('shout');
+  return { type: 'object', properties: p, required: req, additionalProperties: false };
+}
+function parseLoose(t) {
+  if (!t) return null; t = String(t).replace(/<think>[\s\S]*?<\/think>/g, '');
+  var a = t.indexOf('{'), b = t.lastIndexOf('}'); if (a < 0 || b < a) return null;
+  try { return JSON.parse(t.slice(a, b + 1)); } catch (e) {}
+  var out = null; (t.match(/\{[^{}]*\}/g) || []).forEach(function (seg) { try { out = Object.assign(out || {}, JSON.parse(seg)); } catch (e) {} }); // 小さいAIは答えを二つに割ることがある
+  return out;
+}
+function pickOrd(map, v) { if (!v) return null; if (map[v]) return map[v]; for (var k in map) if (v.indexOf(k) >= 0 || k.indexOf(v) >= 0) return map[k]; return null; }
+function curOrd(u) {
+  if (u.type !== 'cav') return u.retreat > 0 ? 'fallback' : S.t < (u.allIn || 0) ? 'all' : u.order === 'advance' ? 'advance' : 'hold';
+  if (u.order === 'shadow') { var v = units[u.target]; if (u.shadowSide === 'rear') return 'rear'; return v && u.shadowSide ? (dirWord(Math.cos(v.face + (u.shadowSide === 'right' ? 1 : -1) * Math.PI / 2), 0) === '東' ? 'east' : 'west') : 'wait'; }
+  return { charge: 'charge', rally: 'rally', pursue: 'pursue' }[u.order] || 'wait';
+}
+function aiDecide(d) {
+  var me = aiUnits(AI.side), parts = [];
+  AI.think = String(d.think || '').slice(0, 70); var sh = String(d.shout || '').slice(0, 34);
+  [[me.foot, FOOT_ORD, d.foot], [me.cav, CAV_ORD, d.cav]].forEach(function (p) {
+    var u = p[0]; if (!u || !unitAlive(u).length) return;
+    var o = pickOrd(p[1], p[2]); if (!o) return;
+    parts.push((u.type === 'cav' ? '騎兵' : u.name) + 'は' + keyOf(p[1], o));
+    if (o === curOrd(u) || AI.runners.some(function (r) { return r.u === u.id && r.ord === o; })) return;
+    if (AI.runners.some(function (r) { return r.u === u.id; })) return; // 前の伝令がまだ走っている。追い越して取り消すことはしない
+    var dd = Math.hypot(u.cx - AI.hq.x, u.cy - AI.hq.y);
+    AI.runners.push({ u: u.id, ord: o, label: (u.type === 'cav' ? '騎兵' : u.name) + 'へ「' + keyOf(p[1], o) + '」', t0: S.t, t1: S.t + 1 + dd / 8 });
+  });
+  AI.hist.push({ t: S.t, text: parts.join('、') });
+  if (sh && sh !== AI.shout) feed(sideName(AI.side) + 'の将(' + PERSONA[AI.persona].name + ')「' + sh + '」', 'ai');
+  AI.shout = sh;
+}
+function aiApply(u, o) {
+  if (!u || !unitAlive(u).length) return;
+  var v = enemyFoot(u) || units[u.target]; if (!v) return;
+  if (u.type !== 'cav') {
+    u.retreat = 0; if (o !== 'all') u.allIn = 0;
+    if (o === 'advance') { u.order = 'advance'; u.target = v.id; u.straight = false; say(u, '本陣から伝令!前進して敵にかかれ'); }
+    else if (o === 'hold') { u.order = 'hold'; say(u, '本陣から伝令!その場で構えて待て'); }
+    else if (o === 'fallback') { u.order = 'hold'; u.retreat = 16; u.phase = 'ease'; u.easeFor = 0; u.easeBack = 0; say(u, '本陣から伝令!列を崩さず下がれ'); }
+    else if (o === 'all') { u.order = 'advance'; u.target = v.id; u.allIn = S.t + 25; pressOn(u, '本陣から伝令!総がかりだ、押し切れ!'); soldiers.forEach(function (s) { if (s.unit === u.id && s.state === 'ok') { s.hot = (s.hot || 0) + 0.3; s.fear = Math.max(0, s.fear - 0.08); } }); }
+    return;
+  }
+  u.forced = false;
+  if (o === 'wait') { u.order = 'wait'; say(u, '本陣から伝令!その場で待て'); }
+  else if (o === 'west' || o === 'east' || o === 'rear') {
+    var side = o === 'rear' ? 'rear' : ((dirWord(-Math.sin(v.face), 0) === '東') === (o === 'east') ? 'right' : 'left');
+    var hw = halfW(v), hd = halfD(v), cs = cavSideOf(u, v);
+    u.order = 'shadow'; u.target = v.id; u.shadowSide = side; u.planT = S.t; u.wi = 0;
+    u.wps = side === 'rear' ? planRoute(u, v, -hd - 24, cs * hw * 0.5) : planRoute(u, v, -hd * 0.3, (side === 'right' ? 1 : -1) * (hw + 26));
+    say(u, '本陣から伝令!敵の' + sideDir(v, side) + '側へ回り込め');
+  } else if (o === 'charge') {
+    var sd = u.shadowSide; if (!sd) { var r = angDiff(v.face, Math.atan2(u.cy - v.cy, u.cx - v.cx)); sd = Math.abs(r) > 2.2 ? 'rear' : r > 0 ? 'right' : 'left'; }
+    startCharge(u, v, sd, '本陣から伝令!突っ込め!');
+  } else if (o === 'rally') { u.target = v.id; startRally(u, '本陣から伝令!いったん離れて組み直せ'); }
+  else if (o === 'pursue') { u.order = 'pursue'; u.pursueT = S.t; u.target = v.id; say(u, '本陣から伝令!逃げる敵を追え'); }
+}
+function aiTick() {
+  if (!AI.on || S.scene !== 'battle' || !AI.hq) return;
+  for (var i = AI.runners.length - 1; i >= 0; i--) { var r = AI.runners[i]; if (S.t >= r.t1) { AI.runners.splice(i, 1); aiApply(units[r.u], r.ord); } }
+  if (!AI.busy && AI.eng && S.t >= AI.nextAt) aiAsk();
+}
+function aiAsk() {
+  AI.busy = true; var t0 = performance.now(), seed = S.seed, rep = aiReport(); AI.lastReport = rep; aiPanel();
+  Promise.resolve().then(function () { return AI.eng.ask(aiSystem(), rep, aiSchema()); }).then(function (txt) {
+    AI.lastAnswer = txt; if (S.seed !== seed || !AI.on) return;
+    AI.ms = performance.now() - t0; var d = parseLoose(txt); if (d) { AI.err = ''; aiDecide(d); AI.thinkAt = S.t; } else AI.err = '答えが読めなかった';
+  }).catch(function (e) { AI.err = String((e && e.message) || e).slice(0, 90); }).then(function () { AI.busy = false; AI.nextAt = S.t + 8; aiPanel(); });
+}
+var AIENG = {
+  nano: async function (onp) {
+    if (!self.LanguageModel) throw new Error('なし');
+    var opt = { expectedInputs: [{ type: 'text', languages: ['ja'] }], expectedOutputs: [{ type: 'text', languages: ['ja'] }] };
+    var av = await LanguageModel.availability(opt); if (av !== 'available') throw new Error('Chrome内蔵のAIはまだ入っていない'); // 入っていなければ、数GBの読み込みをさせずにブラウザ内のAIを使う
+    var base = null, baseSys = '';
+    var first = await LanguageModel.create(Object.assign({ monitor: function (m) { m.addEventListener('downloadprogress', function (e) { onp('Chrome内蔵のAIを準備中', e.loaded); }); } }, opt)); first.destroy();
+    return { kind: 'Chrome内蔵のAI', ask: async function (sys, rep, schema) {
+      if (!base || baseSys !== sys) { if (base) base.destroy(); base = await LanguageModel.create(Object.assign({ initialPrompts: [{ role: 'system', content: sys }] }, opt)); baseSys = sys; }
+      var s = await base.clone(); try { return await s.prompt(rep, { responseConstraint: schema }); } finally { s.destroy(); }
+    } };
+  },
+  webllm: async function (onp) {
+    if (!navigator.gpu) throw new Error('この端末ではWebGPUが使えない');
+    var ad = await navigator.gpu.requestAdapter(); if (!ad) throw new Error('この端末ではWebGPUが使えない');
+    var lib = await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm');
+    var q = ad.features.has('shader-f16') ? 'q4f16_1' : 'q4f32_1', sizes = AI.brain === '4B' ? ['4B', '1.7B'] : ['1.7B'], eng = null, used = '', last;
+    for (var sz of sizes) { // 賢い頭脳が載らなければ、軽い頭脳にする
+      try { eng = await lib.CreateMLCEngine('Qwen3-' + sz + '-' + q + '-MLC', { initProgressCallback: function (p) { onp('AIを読み込み中(初回だけ約' + (sz === '4B' ? '2.3' : '1') + 'GB)', p.progress); } }); used = sz; break; } catch (e) { last = e; }
+    }
+    if (!eng) throw last;
+    return { kind: 'ブラウザ内のAI(Qwen3 ' + used + ')', ask: async function (sys, rep, schema) {
+      var r = await eng.chat.completions.create({ messages: [{ role: 'system', content: sys }, { role: 'user', content: rep }], temperature: 0.7, max_tokens: 260, response_format: { type: 'json_object', schema: JSON.stringify(schema) }, extra_body: { enable_thinking: false } });
+      return r.choices[0].message.content;
+    } };
+  }
+};
+async function aiStart() {
+  if (AI.eng) { AI.on = true; document.getElementById('aip').hidden = true; setup(Math.floor(Math.random() * 1e6) + 1); return; }
+  var onp = function (t, p) { AI.st = t + (p != null ? ' ' + Math.round(p * 100) + '%' : ''); aiPanel(); };
+  AI.loading = true; AI.err = ''; onp('準備中');
+  var errs = [];
+  for (var k of ['nano', 'webllm']) {
+    try { AI.eng = await AIENG[k](onp); break; } catch (e) { errs.push(String((e && e.message) || e)); }
+  }
+  AI.loading = false;
+  if (!AI.eng) { AI.st = ''; AI.err = 'この端末ではAIを動かせなかった(' + errs[errs.length - 1] + ')'; aiPanel(); return; }
+  AI.st = ''; AI.on = true; document.getElementById('aip').hidden = true; setup(Math.floor(Math.random() * 1e6) + 1);
+}
+function aiPanel() {
+  var p = document.getElementById('aip'), b = document.getElementById('aibtn'); if (!p) return;
+  b.hidden = S.scene !== 'battle'; if (b.hidden) p.hidden = true;
+  b.classList.toggle('on', AI.on);
+  press('[data-ais]', 'data-ais', AI.side); press('[data-aip]', 'data-aip', AI.persona); press('[data-aib]', 'data-aib', AI.brain);
+  var go = document.getElementById('aigo'); go.textContent = AI.loading ? '準備中…' : AI.on ? '降ろす' : '乗り移らせる'; go.disabled = !!AI.loading; go.classList.toggle('hot', !AI.on);
+  var st = AI.on ? (AI.eng ? AI.eng.kind : '') + (AI.busy ? ' ・ 思案中…' : AI.ms ? ' ・ 考える時間' + (AI.ms / 1000).toFixed(1) + '秒' : '') : AI.st;
+  document.getElementById('aist').textContent = st;
+  document.getElementById('aith').innerHTML = (AI.on && AI.think ? '<q>' + AI.think.replace(/</g, '&lt;') + '</q>' : '') + (AI.err ? '<em>' + AI.err.replace(/</g, '&lt;') + '</em>' : '');
+}
+function drawAI(s) {
+  if (!AI.on || S.scene !== 'battle' || !AI.hq) return;
+  var hx = sx(AI.hq.x), hy = sy(AI.hq.y), col = AI.side === 'red' ? '#e0705c' : '#6f9be6';
+  AI.runners.forEach(function (r) {
+    var u = units[r.u], k = clamp((tNow - r.t0) / Math.max(0.1, r.t1 - r.t0), 0, 1), x = hx + (sx(u.cx) - hx) * k, y = hy + (sy(u.cy) - hy) * k;
+    g.strokeStyle = 'rgba(190,160,255,0.55)'; g.lineWidth = 1.5; g.setLineDash([4, 5]); line(hx, hy, x, y); g.setLineDash([]);
+    var bob = Math.sin(tNow * 18) * 1.2; g.fillStyle = '#3a2a1a'; g.beginPath(); g.ellipse(x, y + bob, 6, 3.2, Math.atan2(sy(u.cy) - hy, sx(u.cx) - hx), 0, 6.283); g.fill();
+    g.fillStyle = col; g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.beginPath(); g.arc(x, y + bob - 2, 3.2, 0, 6.283); g.fill(); g.stroke();
+  });
+  var w = Math.sin(tNow * 3) * 2;
+  g.strokeStyle = '#2a2116'; g.lineWidth = 2; line(hx, hy + 10, hx, hy - 20);
+  g.fillStyle = '#b79cff'; g.beginPath(); g.moveTo(hx, hy - 20); g.lineTo(hx + 18, hy - 15 + w); g.lineTo(hx, hy - 8); g.closePath(); g.fill();
+  g.fillStyle = col; g.strokeStyle = '#1f2622'; g.lineWidth = 1.5; g.beginPath(); g.arc(hx, hy + 10, 5, 0, 6.283); g.fill(); g.stroke();
+  g.font = '700 12px ' + getComputedStyle(document.body).fontFamily; g.textAlign = 'center'; g.lineJoin = 'round'; g.lineWidth = 3.5; g.strokeStyle = 'rgba(18,20,16,0.85)';
+  var lab = '本陣' + (AI.busy ? ' ' + '・・・'.slice(0, 1 + Math.floor(tNow * 3) % 3) : ''); g.strokeText(lab, hx, hy + 30); g.fillStyle = '#e8ddff'; g.fillText(lab, hx, hy + 30);
+  // 将軍の頭の中(いま考えたこと)を吹き出しで
+  var txt = AI.err || AI.think, age = S.t - (AI.thinkAt || -99); if (!txt || (!AI.err && age > 7)) return;
+  var lines = [], n = 18; for (var i = 0; i < txt.length && lines.length < 3; i += n) lines.push(txt.slice(i, i + n) + (i + n < txt.length && lines.length === 2 ? '…' : ''));
+  g.font = '13px ' + getComputedStyle(document.body).fontFamily; g.textAlign = 'left';
+  var bw = Math.max.apply(null, lines.map(function (l) { return g.measureText(l).width; })) + 20, bh = lines.length * 18 + 12;
+  var bx2 = clamp(hx + 22, 6, S.cw - bw - 6), by2 = clamp(hy - bh - 14, 60, S.ch - bh - 6);
+  g.globalAlpha = AI.err ? 1 : clamp((7 - age) / 1.5, 0, 1);
+  g.fillStyle = AI.err ? 'rgba(90,30,30,0.92)' : 'rgba(44,34,78,0.92)'; g.beginPath(); g.roundRect(bx2, by2, bw, bh, 8); g.fill();
+  g.beginPath(); g.moveTo(bx2 + 8, by2 + bh); g.lineTo(hx + 6, hy - 12); g.lineTo(bx2 + 22, by2 + bh); g.closePath(); g.fill();
+  g.fillStyle = '#fff'; lines.forEach(function (l, i) { g.fillText(l, bx2 + 10, by2 + 20 + i * 18); }); g.globalAlpha = 1;
 }
 
 /* --- 描く --- */
@@ -1679,6 +1911,7 @@ function draw(dtv) {
       g.globalAlpha = clamp(a * 1.6, 0, 1); g.lineWidth = 3.5; g.strokeStyle = 'rgba(18,20,16,0.85)'; g.strokeText(p.text, px, py); g.fillStyle = p.color; g.fillText(p.text, px, py); g.globalAlpha = 1;
     });
   }
+  drawAI(s);
   var m = s > 30 ? 1 : s > 9 ? 5 : 10; g.fillStyle = 'rgba(255,255,255,0.85)'; g.fillRect(14, S.ch - 20, m * s, 3); g.font = '11px sans-serif'; g.textAlign = 'left'; g.fillText(m + 'm', 20 + m * s, S.ch - 15);
 }
 
@@ -1799,6 +2032,12 @@ document.querySelectorAll('[data-scene]').forEach(function (b) { b.onclick = fun
   setup(Math.floor(Math.random() * 1e6) + 1);
 }; });
 document.getElementById('cav').onclick = function () { startCav(false); };
+document.getElementById('aibtn').onclick = function () { var p = document.getElementById('aip'); p.hidden = !p.hidden; aiPanel(); };
+document.getElementById('aix').onclick = function () { document.getElementById('aip').hidden = true; };
+document.querySelectorAll('[data-ais]').forEach(function (b) { b.onclick = function () { if (AI.side === b.dataset.ais) return; AI.side = b.dataset.ais; aiPanel(); if (AI.on) setup(Math.floor(Math.random() * 1e6) + 1); }; });
+document.querySelectorAll('[data-aip]').forEach(function (b) { b.onclick = function () { AI.persona = b.dataset.aip; aiPanel(); }; });
+document.querySelectorAll('[data-aib]').forEach(function (b) { b.onclick = function () { if (AI.brain === b.dataset.aib) return; AI.brain = b.dataset.aib; if (AI.eng && AI.eng.kind.indexOf('Qwen3') >= 0) { AI.eng = null; if (AI.on) { AI.on = false; setup(Math.floor(Math.random() * 1e6) + 1); } } aiPanel(); }; });
+document.getElementById('aigo').onclick = function () { if (AI.on) { AI.on = false; setup(Math.floor(Math.random() * 1e6) + 1); } else aiStart(); };
 document.getElementById('again').onclick = function () { setup(Math.floor(Math.random() * 1e6) + 1); };
 addEventListener('resize', function () { resize(); fit(); });
 document.addEventListener('keydown', function (e) { if (e.key === ' ') { e.preventDefault(); document.getElementById('play').click(); } });
@@ -1809,11 +2048,11 @@ function frame(now) {
   var dt = Math.min(100, now - S.last); S.last = now;
   if (S.run) { S.acc += dt / 1000 * S.sp; var n = 0, t0 = performance.now(); while (S.acc >= DT && n < 120) { step(); S.acc -= DT; n++; if (performance.now() - t0 > 22) { S.acc = Math.min(S.acc, DT); break; } } } // 重いときは時間の進みを落とす
   draw(S.run ? Math.min(0.1, dt / 1000 * S.sp) : 0);
-  if (now - lastUi > 200) { lastUi = now; var m = Math.floor(S.t / 60), sec = Math.floor(S.t % 60); document.getElementById('clock').textContent = m + ':' + (sec < 10 ? '0' : '') + sec; counts(); if (S.sel != null) renderCard(); }
+  if (now - lastUi > 200) { lastUi = now; if (AI.on) aiPanel(); var m = Math.floor(S.t / 60), sec = Math.floor(S.t % 60); document.getElementById('clock').textContent = m + ':' + (sec < 10 ? '0' : '') + sec; counts(); if (S.sel != null) renderCard(); }
   requestAnimationFrame(frame);
 }
 resize(); setup(Math.floor(Math.random() * 1e6) + 1);
-window.__sim = { S: S, soldiers: function () { return soldiers; }, units: function () { return units; }, step: step, setup: setup, startCav: startCav, scene: function (k) { S.scene = k; } };
+window.__sim = { S: S, soldiers: function () { return soldiers; }, units: function () { return units; }, step: step, setup: setup, startCav: startCav, AI: AI, aiReport: aiReport, aiSystem: aiSystem, aiSchema: aiSchema, scene: function (k) { S.scene = k; } };
 requestAnimationFrame(frame);
 })();
 </script>
